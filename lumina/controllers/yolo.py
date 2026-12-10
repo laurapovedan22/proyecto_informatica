@@ -1,12 +1,20 @@
-"""Piezas reales del análisis de imagen: YOLO (paquete ``ultralytics``) y fotogramas con OpenCV.
+"""Piezas reales del análisis de imagen: YOLO y fotogramas con OpenCV.
 
-Son las únicas que importan esas bibliotecas, y lo hacen la primera vez que se usan: sin ellas
-Lumina funciona igual, pero sin análisis de imagen (es lo que pasa en el ejecutable).
+YOLO funciona de dos formas con el mismo modelo, YOLO26n:
+
+- :class:`YoloPersonDetector`, con el paquete ``ultralytics`` (y PyTorch), al ejecutar desde el código.
+- :class:`OnnxPersonDetector`, con el modelo exportado a ONNX (``assets/modelos/yolo26n.onnx``) y el
+  módulo DNN de OpenCV, sin PyTorch. Es el del ejecutable, donde PyTorch pesaría cerca de 1 GB.
+
+:func:`person_detector` elige el que se puede usar. Son las únicas piezas que importan esas
+bibliotecas, y lo hacen la primera vez que se usan: sin ellas Lumina funciona igual, pero sin
+análisis de imagen.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import logging
 import os
 import threading
@@ -20,7 +28,7 @@ from urllib.parse import unquote, urlparse
 import httpx
 
 from ..models import Camera
-from ..settings import DOWNLOADS_DIR
+from ..settings import DOWNLOADS_DIR, RESOURCES_DIR
 from .vision import FrameReader, PersonBox, PersonDetector, VisionUnavailableError
 
 if TYPE_CHECKING:
@@ -85,6 +93,127 @@ class YoloPersonDetector(PersonDetector):
                 except Exception as error:  # descarga fallida, fichero dañado o modelo desconocido
                     raise VisionUnavailableError(f'no se ha podido cargar el modelo {path.name} ({error})') from error
             return self._model
+
+
+ONNX_MODEL = RESOURCES_DIR / 'assets' / 'modelos' / 'yolo26n.onnx'
+"""YOLO26n exportado a ONNX con ``scripts/exportar_modelo_onnx.py`` (viaja en el ejecutable)."""
+
+
+class OnnxPersonDetector(PersonDetector):
+    """Personas con YOLO exportado a ONNX y ejecutado con el módulo DNN de OpenCV, sin PyTorch.
+
+    Prepara la imagen como ultralytics: la reduce sin deformarla hasta :attr:`INPUT_SIZE`, rellena
+    el resto de gris (114) y normaliza a 0–1. De la salida (``1 × 84 × N``: centro, tamaño y una
+    puntuación por cada clase de COCO) se queda con las personas que superan la confianza y elimina
+    los recuadros repetidos con NMS, con el mismo umbral que ultralytics (0,7). Con vídeo 16:9
+    encuentra las mismas personas que :class:`YoloPersonDetector` con ``yolo26n.pt``.
+    """
+
+    PERSON_CLASS = 0
+    CONFIDENCE = YoloPersonDetector.CONFIDENCE
+    OVERLAP = 0.7
+    INPUT_SIZE = (640, 384)
+    """Ancho y alto con los que se exportó el modelo: los de ultralytics para vídeo 16:9."""
+    PADDING = 114
+
+    def __init__(self, model: Path = ONNX_MODEL, *, confidence: float = CONFIDENCE) -> None:
+        self._model_path = model
+        self._confidence = confidence
+        self._net: Any = None
+        self._lock = threading.Lock()
+
+    @property
+    def name(self) -> str:
+        stem = self._model_path.stem
+        model = f'YOLO{stem[4:]}' if stem.lower().startswith('yolo') else stem
+        return f'{model} (OpenCV)'
+
+    def prepare(self) -> None:
+        self._load()
+
+    def detect(self, image: Image) -> tuple[PersonBox, ...]:
+        cv2 = VideoFrameReader._opencv()
+        import numpy as np
+
+        pixels = np.asarray(image.convert('RGB'))
+        height, width = pixels.shape[:2]
+        canvas, scale, left, top = self._letterbox(cv2, np, pixels)
+        blob = cv2.dnn.blobFromImage(canvas, 1 / 255.0, self.INPUT_SIZE, swapRB=False)
+        with self._lock:
+            net = self._load_unlocked()
+            net.setInput(blob)
+            output = np.asarray(net.forward())
+        predictions = output.reshape(output.shape[-2], output.shape[-1]).T  # una fila por recuadro candidato
+        people = predictions[predictions[:, 4 + self.PERSON_CLASS] >= self._confidence]
+        if not len(people):
+            return ()
+        rectangles = [[float(x - w / 2), float(y - h / 2), float(w), float(h)] for x, y, w, h in people[:, :4]]
+        scores = [float(score) for score in people[:, 4 + self.PERSON_CLASS]]
+        kept = np.asarray(cv2.dnn.NMSBoxes(rectangles, scores, self._confidence, self.OVERLAP)).flatten()
+        boxes: list[PersonBox] = []
+        for index in sorted(kept.tolist(), key=lambda item: -scores[item]):
+            x, y, w, h = rectangles[index]
+            boxes.append(PersonBox(
+                self._clamp((x - left) / scale / width), self._clamp((y - top) / scale / height),
+                self._clamp((x + w - left) / scale / width), self._clamp((y + h - top) / scale / height),
+                scores[index],
+            ))
+        return tuple(boxes)
+
+    def _letterbox(self, cv2: Any, np: Any, pixels: Any) -> tuple[Any, float, int, int]:
+        target_width, target_height = self.INPUT_SIZE
+        height, width = pixels.shape[:2]
+        scale = min(target_width / width, target_height / height)
+        new_width, new_height = round(width * scale), round(height * scale)
+        resized = cv2.resize(pixels, (new_width, new_height), interpolation=cv2.INTER_LINEAR)
+        left, top = (target_width - new_width) // 2, (target_height - new_height) // 2
+        canvas = np.full((target_height, target_width, 3), self.PADDING, dtype=np.uint8)
+        canvas[top:top + new_height, left:left + new_width] = resized
+        return canvas, scale, left, top
+
+    @staticmethod
+    def _clamp(value: float) -> float:
+        return min(max(value, 0.0), 1.0)
+
+    def _load(self) -> Any:
+        with self._lock:
+            return self._load_unlocked()
+
+    def _load_unlocked(self) -> Any:
+        if self._net is None:
+            cv2 = VideoFrameReader._opencv()
+            if not self._model_path.is_file():
+                raise VisionUnavailableError(f'no se encuentra el modelo {self._model_path.name}')
+            try:
+                self._net = cv2.dnn.readNetFromONNX(str(self._model_path))
+            except cv2.error as error:
+                raise VisionUnavailableError(
+                    f'no se ha podido cargar el modelo {self._model_path.name} ({error})',
+                ) from error
+        return self._net
+
+
+def person_detector(model: str = 'yolo26n.pt', folder: Path = DOWNLOADS_DIR) -> PersonDetector:
+    """El detector de personas que se puede usar con ``model``.
+
+    Un fichero ``.onnx`` se ejecuta con OpenCV. Con el modelo de siempre, ``yolo26n.pt``, se usa
+    ultralytics si está instalado y, si no (el ejecutable), su versión ONNX con OpenCV, si OpenCV está.
+    En cualquier otro caso, :class:`YoloPersonDetector`, que explica lo que falta.
+    """
+    if model.lower().endswith('.onnx'):
+        return OnnxPersonDetector(Path(model).expanduser())
+    bundled = Path(model).name == ONNX_MODEL.with_suffix('.pt').name and ONNX_MODEL.is_file()
+    if bundled and not _installed('ultralytics') and _installed('cv2'):
+        return OnnxPersonDetector(ONNX_MODEL)
+    return YoloPersonDetector(model, folder)
+
+
+def _installed(package: str) -> bool:
+    """Si ``package`` se puede importar, sin importarlo (no carga PyTorch ni OpenCV)."""
+    try:
+        return importlib.util.find_spec(package) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 class VideoFrameReader(FrameReader):

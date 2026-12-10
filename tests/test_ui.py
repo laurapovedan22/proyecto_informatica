@@ -194,7 +194,7 @@ async def admin_on_users_page(user: User) -> None:
     await login(user, 'ana.lopez@lumina.es', 'admin123')
     await user.should_see('Dashboard · Administración', retries=LOGIN_RETRIES)
     await user.open('/usuarios')
-    await user.should_see('5 usuarios · 2 conectados')
+    await user.should_see('6 usuarios · 2 conectados')
 
 
 async def test_admin_creates_an_account(user: User, data_dir: Path) -> None:
@@ -468,11 +468,12 @@ async def test_admins_see_other_admins_without_being_able_to_touch_them(user: Us
     for account in ('usr-marta', 'usr-carlos'):  # seguridad y gerencia sí las gestiona
         await user.should_see(marker=f'edit-{account}')
     role = user.find(marker='role-usr-marta').elements.pop()
-    assert isinstance(role, ui.select) and set(role.options) == {'gerente', 'seguridad'}  # no puede crear admins
+    # no puede crear administradores
+    assert isinstance(role, ui.select) and set(role.options) == {'cajero', 'gerente', 'seguridad'}
     await user.should_see('solo el superadministrador gestiona sus perfiles y permisos')
     user.find('Añadir usuario').click()
     new_role = user.find(marker='new-role').elements.pop()
-    assert isinstance(new_role, ui.select) and set(new_role.options) == {'gerente', 'seguridad'}
+    assert isinstance(new_role, ui.select) and set(new_role.options) == {'cajero', 'gerente', 'seguridad'}
 
 
 async def test_the_superadmin_manages_admin_accounts_and_permissions(user: User, data_dir: Path) -> None:
@@ -482,7 +483,7 @@ async def test_the_superadmin_manages_admin_accounts_and_permissions(user: User,
     await user.should_see('1 cuenta bloqueada por intentos fallidos')  # la de un administrador
     await user.open('/usuarios')
     role = user.find(marker='role-usr-ana').elements.pop()
-    assert isinstance(role, ui.select) and set(role.options) == {'gerente', 'seguridad', 'admin'}
+    assert isinstance(role, ui.select) and set(role.options) == {'cajero', 'gerente', 'seguridad', 'admin'}
     await user.should_see(marker='role-usr-elena', content='Superadministrador')  # el suyo, sin desplegable
     user.find(marker='unlock-usr-javier').click()
     await user.should_see('Cuenta desbloqueada.')

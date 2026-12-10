@@ -10,7 +10,7 @@ from ..models import Permission, User
 
 
 class Route(StrEnum):
-    """URL de cada pantalla entregada en los Sprints 1 a 3."""
+    """URL de cada pantalla entregada en los Sprints 1 a 4 (y en su ampliación del 02/12/2026)."""
 
     ROOT = '/'
     LOGIN = '/login'
@@ -20,6 +20,10 @@ class Route(StrEnum):
     USERS = '/usuarios'
     PROFILE = '/perfil'
     CONFIGURATION = '/configuracion'
+    HISTORY = '/historicos'
+    ACTIVITY = '/registros'
+    CHECKOUT = '/caja'
+    INVENTORY = '/inventario'
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,8 +44,12 @@ class Navigation:
     ITEMS: ClassVar[tuple[NavItem, ...]] = (
         NavItem(Route.DASHBOARD, 'Dashboard'),
         NavItem(Route.SUPERVISION, 'Supervisión', Permission.SUPERVISE),
+        NavItem(Route.CHECKOUT, 'Caja', Permission.SELL),
+        NavItem(Route.INVENTORY, 'Inventario', Permission.VIEW_INVENTORY),
         NavItem(Route.CONFIGURATION, 'Configuración', Permission.CONFIGURE_SYSTEM),
         NavItem(Route.USERS, 'Usuarios', Permission.MANAGE_USERS),
+        NavItem(Route.HISTORY, 'Históricos', Permission.VIEW_HISTORY),
+        NavItem(Route.ACTIVITY, 'Registros', Permission.VIEW_ACTIVITY),
         NavItem(Route.PROFILE, 'Mi perfil'),
     )
 

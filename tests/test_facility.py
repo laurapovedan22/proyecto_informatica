@@ -11,7 +11,7 @@ from typing import TypedDict, Unpack
 
 import pytest
 
-from lumina.controllers import FixedClock, Services
+from lumina.controllers import FixedClock, ReadingFilter, Services
 from lumina.models import Sensor, SensorState, SensorStatus, SensorType, Zone
 from lumina.repositories import Repositories
 
@@ -135,22 +135,31 @@ def test_nonfinite_sensors_do_not_change_valid_aggregates(
 
 
 @pytest.mark.parametrize(
-    ('value', 'capacity', 'expected'), [(-20, 150, 0), (200, 150, 150), (12, 0, 0), (12.6, 150, 13)]
+    ('value', 'capacity', 'store', 'parking'),
+    [(-20, 150, None, None), (200, 150, 150, None), (12, 0, 0, None), (12.6, 150, 13, 13)],
 )
 def test_counter_values_are_bounded(
     repositories: Repositories,
     services: Services,
     value: float,
     capacity: int,
-    expected: int,
+    store: int | None,
+    parking: int | None,
 ) -> None:
+    """Revisión del 09/12/2026: una suma imposible no es una ocupación de 0 ni un parking completo.
+
+    La tienda sí puede superar el aforo (se muestra completo); el parking no puede tener más coches que
+    plazas. ``None``: la ocupación no se conoce (sin lectura posible anterior que mantener).
+    """
     repositories.config.save(replace(repositories.config.load(), max_occupancy=capacity, parking_spaces=capacity))
     for sensor_id in ('aforo-tienda', 'vehiculos-parking'):
         change_sensor(repositories, sensor_id, value=value)
     status = services.facility.status()
-    for result in (status.store, status.parking):
-        assert result.occupied == expected
-        assert result.available == capacity - expected
+    for result, expected in ((status.store, store), (status.parking, parking)):
+        assert result.known is (expected is not None)
+        if expected is not None:
+            assert result.occupied == expected
+            assert result.available == capacity - expected
         assert 0 <= result.occupied <= capacity
         assert 0 <= result.available <= capacity
         assert 0 <= result.ratio <= 1
@@ -200,15 +209,20 @@ def test_climate_averages_main_zone_and_keeps_its_reading_time(
     change_sensor(repositories, 'temp-tienda', status=SensorStatus.ERROR)
     assert services.facility.status().climate.temperature == 24.4
     change_sensor(repositories, 'temp-extra', value=None)
+    assert services.facility.status().climate.temperature == 24.4  # una lectura vacía aislada es ruido
+    clock.advance(ReadingFilter.TOLERANCE + timedelta(seconds=1))
     assert services.facility.status().climate.temperature is None  # no usa el almacén como si fuera tienda
 
 
 def test_supervision_has_cameras_motion_zones_and_readings(services: Services) -> None:
     snapshot = services.supervision.snapshot()
-    assert [feed.camera.id for feed in snapshot.cameras] == ['cam-almacen', 'cam-parking']
+    assert [feed.camera.id for feed in snapshot.cameras] == [
+        'cam-almacen', 'cam-parking', 'cam-cajas', 'cam-pasillos', 'cam-entrada',
+    ]
     assert [(feed.zone.name, feed.motion.label) for feed in snapshot.cameras] == [
         ('Almacén', 'Movimiento detectado'),
         ('Parking', 'Sin datos'),
+        *[('Zona de tienda', 'Sin datos')] * 3,  # cámaras interiores (02/12/2026): la tienda no tiene detector
     ]
     zones = {motion.zone.id: motion for motion in snapshot.zones}
     assert zones['almacen'].updated_at == datetime(2026, 10, 14, 14, 25)
@@ -255,4 +269,4 @@ def test_sprint_three_queries_do_not_read_history(services: Services, data_dir: 
     for name in ('historicos.json',):
         (data_dir / name).write_text('JSON dañado deliberadamente', encoding='utf-8')
     assert services.facility.status().store.occupied == 86
-    assert len(services.supervision.snapshot().cameras) == 2
+    assert len(services.supervision.snapshot().cameras) == 5

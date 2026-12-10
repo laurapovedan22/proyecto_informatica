@@ -19,6 +19,7 @@ class SchemaDocumenter:
         ('sensores', 'Última lectura de cada sensor y cámaras', 'Sprint 2 (H2.1–H2.4)'),
         ('actuadores', 'Estado de ventiladores, LED y alarma', 'Sprint 3 (H3.2, H3.3)'),
         ('alertas', 'Alertas e incidencias', 'Sprint 3 (H3.2, H3.4)'),
+        ('registros', 'Accesos, cambios y acciones confirmadas', 'Sprint 4 (H4.2)'),
         ('historicos', 'Serie histórica de lecturas', 'Sprint 4 (H4.1)'),
         ('configuracion', 'Aforo, plazas, umbrales y zonas', 'Sprint 2 (consulta); Sprint 3 (H3.1, edición)'),
     )

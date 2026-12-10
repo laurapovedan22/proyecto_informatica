@@ -104,6 +104,11 @@ class CameraTile(Box):
             self._screen.classes(Theme.CAMERA_PRESENCE_FRAME)
         else:
             self._screen.classes(remove=Theme.CAMERA_PRESENCE_FRAME)
+        if not camera.image_analysis:  # el parking: solo vídeo (revisión del 09/12/2026)
+            self._vision.show('Solo vídeo · sin análisis de imagen', ToneName.MUTED)
+            self._capture = None
+            self._open_capture.set_visibility(False)
+            return
         moment = Formatter.moment(camera.analyzed_at, today)
         if camera.people is None:
             text = f'YOLO: sin imagen de la cámara · {moment}' if camera.analyzed_at else 'YOLO: sin analizar'

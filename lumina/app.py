@@ -13,13 +13,15 @@ from nicegui import app, ui
 from nicegui.timer import Timer
 
 from .controllers import RulesResult, Services
-from .controllers.yolo import VideoFrameReader, YoloPersonDetector
+from .controllers.yolo import VideoFrameReader, person_detector
 from .repositories import DataFiles, Repositories
 from .settings import APP_NAME, DOWNLOADS_DIR, FROZEN, AppSettings
 from .views import Router, Theme, ViewContext
 from .views.components import Box, Button, Heading, Text
+from .views.media import ProtectedMedia
 from .views.pages import PROTECTED_PAGES, PUBLIC_PAGES
 from .views.routes import Route
+from .views.updates import LiveUpdates
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +83,7 @@ class LuminaApp:
     """
 
     WINDOW_SIZE: ClassVar[tuple[int, int]] = (1200, 760)
-    WINDOW_MIN_SIZE: ClassVar[tuple[int, int]] = (400, 520)
+    WINDOW_MIN_SIZE: ClassVar[tuple[int, int]] = (390, 520)
     WINDOW_TEXTS: ClassVar[dict[str, str]] = {
         'global.quitConfirmation': '¿Seguro que quieres salir?',
         'global.ok': 'Aceptar',
@@ -116,12 +118,12 @@ class LuminaApp:
         self._settings = settings
         self._services = services or Services.create(
             Repositories.from_json_dir(settings.data_dir),
-            detector=YoloPersonDetector(settings.yolo_model, DOWNLOADS_DIR),
+            detector=person_detector(settings.yolo_model, DOWNLOADS_DIR),
             frames=VideoFrameReader(DOWNLOADS_DIR / 'videos', local_urls={Theme.ASSETS_URL: settings.assets_dir}),
         )
-        self._simulation = BackgroundCycle(
-            'simulación de sensores', lambda: self._services.simulation.step(settings.refresh_seconds)
-        )
+        self._updates = LiveUpdates()
+        self._simulation = BackgroundCycle('simulación de sensores', self._live_cycle)
+        self._store = BackgroundCycle('simulación de cajas', self._store_cycle)
         self._vision = BackgroundCycle('análisis de imagen', self._services.vision.step)
 
     @property
@@ -132,6 +134,20 @@ class LuminaApp:
     def simulates(self) -> bool:
         """Datos en vivo: hace falta la simulación activada y un intervalo de refresco."""
         return self._settings.simulation and self._settings.refresh_seconds > 0
+
+    def _live_cycle(self) -> None:
+        """Lecturas nuevas de los sensores y muestra horaria del histórico con ellas."""
+        self._services.simulation.step(self._settings.refresh_seconds)
+        self._services.recorder.sample()
+
+    def _store_cycle(self) -> None:
+        """Clientes que pagan en las cajas, algún robo en la salida y las entregas del proveedor."""
+        self._services.store.step(self._settings.refresh_seconds)
+
+    @property
+    def rules_seconds(self) -> float:
+        """Intervalo de las reglas: ``refresh_seconds``, pero nunca más de un segundo (revisión del 09/12/2026)."""
+        return min(self._settings.refresh_seconds, LiveUpdates.RULES_SECONDS)
 
     @property
     def analyzes(self) -> bool:
@@ -146,15 +162,19 @@ class LuminaApp:
     def setup(self) -> None:
         """Registra recursos estáticos, colores y páginas."""
         if self._settings.refresh_seconds > 0 and self._rules_timer is None:
-            self._rules_timer = app.timer(self._settings.refresh_seconds, self._evaluate_rules, immediate=False)
+            # Cada segundo como mucho, para que una lectura nueva abra su alerta casi al instante.
+            self._rules_timer = app.timer(self.rules_seconds, self._evaluate_rules, immediate=False)
             app.on_shutdown(self._stop_rules)
         Theme.install()
-        app.add_static_files(Theme.ASSETS_URL, self._settings.assets_dir)
+        context = ViewContext(self._services, self._settings, self._updates)
         captures = self._settings.data_dir / DataFiles.CAPTURES  # imágenes en las que YOLO ha visto personas
         captures.mkdir(parents=True, exist_ok=True)
-        app.add_static_files(Theme.CAPTURES_URL, captures)
+        # Imágenes y vídeos de las cámaras: solo con una sesión que pueda supervisar (no como ficheros
+        # estáticos, que cualquiera podía descargar con curl sin iniciar sesión). Los logotipos, públicos.
+        ProtectedMedia(context, self._settings.assets_dir, captures).install()
+        self._updates.connect(self._services)
         app.on_page_exception(self._error_page)
-        router = Router(ViewContext(self._services, self._settings))
+        router = Router(context)
         router.add_root()
         for public_page in PUBLIC_PAGES:
             router.add_public(public_page)
@@ -164,6 +184,7 @@ class LuminaApp:
             # Una primera lectura al arrancar: las pantallas ya abren con datos de ahora mismo.
             # Las reglas evalúan después esas lecturas como las de la maqueta física.
             self._simulation.start(self._settings.refresh_seconds, immediate=True)
+            self._store.start(self._settings.refresh_seconds)
         if self.analyzes:
             self._vision.start(self._settings.refresh_seconds, immediate=True)
 

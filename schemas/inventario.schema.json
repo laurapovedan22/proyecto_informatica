@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lumina:esquema:inventario",
+  "title": "inventario.json",
+  "description": "Productos del supermercado con su stock y arcos antirrobo de la salida (ampliación del 02/12/2026). Las ventas descuentan el stock; las reposiciones lo suman.",
+  "type": "object",
+  "required": [
+    "productos"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "productos": {
+      "type": "array",
+      "description": "Productos del inventario.",
+      "items": {
+        "$ref": "#/$defs/producto"
+      }
+    },
+    "arcos": {
+      "type": "array",
+      "description": "Arcos antirrobo que detectan las etiquetas sin desactivar.",
+      "items": {
+        "$ref": "#/$defs/arco"
+      }
+    }
+  },
+  "$defs": {
+    "producto": {
+      "type": "object",
+      "description": "Producto y su stock.",
+      "required": [
+        "id",
+        "nombre",
+        "categoria",
+        "precio",
+        "stock"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identificador único del producto (p. ej. «prd-leche»)."
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Nombre visible."
+        },
+        "categoria": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sección del supermercado (Lácteos, Bebidas…)."
+        },
+        "precio": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Precio de venta por unidad, en euros."
+        },
+        "stock": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unidades disponibles. 0 = sin stock: no se puede vender y se avisa."
+        },
+        "stock_minimo": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Por debajo o en este valor, el producto aparece con «Stock bajo»."
+        },
+        "antirrobo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Lleva etiqueta antirrobo: se desactiva al cobrarlo; sin cobrar, hace saltar el arco de la salida."
+        },
+        "actualizado_en": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?$",
+          "description": "Último cambio de stock. ISO 8601 en hora local."
+        }
+      }
+    },
+    "arco": {
+      "type": "object",
+      "description": "Arco antirrobo de una salida.",
+      "required": [
+        "id",
+        "nombre",
+        "zona"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identificador único del arco; aparece como «sensor» en sus alertas."
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Nombre visible."
+        },
+        "zona": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identificador de una zona de configuracion.json."
+        },
+        "camara": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cámara que enfoca el arco: su última imagen analizada acompaña a la alerta."
+        },
+        "alarma": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Actuador de actuadores.json que suena al detectar una etiqueta activa."
+        }
+      }
+    }
+  }
+}

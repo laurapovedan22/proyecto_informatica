@@ -29,7 +29,7 @@ def use_fake_vision(monkeypatch: pytest.MonkeyPatch, detector: FakeDetector) -> 
     """La aplicación arranca con el detector y los fotogramas de prueba en lugar de YOLO y OpenCV."""
     monkeypatch.setenv('LUMINA_REFRESH_SECONDS', '0.1')
     monkeypatch.setenv('LUMINA_VISION', 'true')
-    monkeypatch.setattr(lumina.app, 'YoloPersonDetector', lambda *args, **kwargs: detector)
+    monkeypatch.setattr(lumina.app, 'person_detector', lambda *args, **kwargs: detector)
     monkeypatch.setattr(lumina.app, 'VideoFrameReader', lambda *args, **kwargs: FakeFrames())
 
 
@@ -42,10 +42,12 @@ async def test_a_person_in_a_restricted_zone_lights_the_camera_led_and_shows_the
     await user.should_see(marker='presence-cam-almacen')
     with user.scope(marker='camera-cam-almacen'):
         await user.should_see('PERSONA EN ZONA RESTRINGIDA')
-        await user.should_see('YOLO: 2 personas en zona restringida · 14/10/2026 14:30')
+        await user.should_see('YOLO: 2 personas en zona restringida · Hoy · 14:30')  # reloj fijo: 14/10/2026
     await user.should_not_see(marker='presence-cam-parking')  # el parking no es una zona restringida
-    with user.scope(marker='camera-cam-parking'):
-        await user.should_see('YOLO: 1 persona · 14/10/2026 14:30')
+    with user.scope(marker='camera-cam-parking'):  # y no se analiza con YOLO (revisión del 09/12/2026)
+        await user.should_see('Solo vídeo · sin análisis de imagen')
+        await user.should_not_see('YOLO:')
+    await user.should_not_see(marker='open-capture-cam-parking')
     await user.should_see('Análisis de imagen con YOLO desactivado.')  # los tests no lo arrancan
     user.find(marker='open-capture-cam-almacen').click()
     await user.should_see('Imagen analizada por YOLO')
@@ -75,7 +77,7 @@ async def test_nobody_in_sight_keeps_the_led_off(user: User, repositories: Repos
     await enter(user, 'seguridad')
     await user.open('/supervision')
     with user.scope(marker='camera-cam-almacen'):
-        await user.should_see('YOLO: nadie a la vista · 14/10/2026 14:30')
+        await user.should_see('YOLO: nadie a la vista · Hoy · 14:30')
     await user.should_not_see(marker='presence-cam-almacen')
     await user.should_not_see(marker='open-capture-cam-almacen')
 
@@ -149,7 +151,7 @@ async def test_new_analyses_refresh_the_captions_without_restarting_the_videos(
         await enter(user, 'seguridad')
         await user.open('/supervision')
         videos = {element.id for element in user.find(ui.video).elements}
-        assert len(videos) == 2
+        assert len(videos) == 5  # almacén, parking y las tres interiores de la tienda
         Repositories.from_json_dir(data_dir).cameras.modify(
             'cam-almacen', lambda item: item.with_analysis(3, datetime(2026, 10, 14, 14, 31), None)
         )

@@ -1,0 +1,22 @@
+{
+  "registros": [
+    {
+      "fecha_hora": "2026-10-14T14:10:00",
+      "usuario": "Ana López",
+      "accion": "Actualización del rol de Marta",
+      "categoria": "usuarios"
+    },
+    {
+      "fecha_hora": "2026-10-14T14:20:00",
+      "usuario": "Carlos Ruiz",
+      "accion": "Inicio de sesión",
+      "categoria": "sesion"
+    },
+    {
+      "fecha_hora": "2026-10-14T14:25:00",
+      "usuario": "Sistema",
+      "accion": "Movimiento detectado en el almacén",
+      "categoria": "sistema"
+    }
+  ]
+}

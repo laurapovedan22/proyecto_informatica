@@ -2,7 +2,8 @@
 
 Funciona como un sensor más. En cada ciclo se toma un fotograma de cada cámara, YOLO cuenta las
 personas que se ven y el resultado se guarda en la propia cámara (``sensores.json`` › ``camaras``)
-con la imagen marcada. Las reglas (:class:`~lumina.controllers.rules.RulesController`) lo tratan
+con la imagen marcada y el recuadro de cada persona, con el que :mod:`.headcount` cuenta una sola vez
+a quien ven dos cámaras interiores a la vez. Las reglas (:class:`~lumina.controllers.rules.RulesController`) lo tratan
 igual que el movimiento: si la zona de la cámara es restringida, encienden el LED y la alarma de
 la zona y abren una alerta con esa imagen.
 
@@ -23,11 +24,11 @@ from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from ..models import Camera, SensorStatus, SystemConfig, VisionState, VisionStatus, Zone
+from ..models import Area, Camera, SensorStatus, SystemConfig, VisionState, VisionStatus, Zone
 from ..repositories import Repositories
 from .analysis import FacilityAnalyzer
 from .clock import Clock
-from .errors import NotFoundError
+from .errors import NotFoundError, ValidationError
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -215,17 +216,25 @@ class VisionController:
         return self._status
 
     def step(self) -> list[Camera]:
-        """Analiza un fotograma de cada cámara activa con señal y devuelve las cámaras guardadas."""
+        """Analiza un fotograma de cada cámara activa con señal y análisis, y devuelve las cámaras guardadas.
+
+        Las cámaras sin análisis de imagen (el parking) no se leen; si conservan un análisis de una versión
+        anterior, se borra para que no se muestre ni lo usen las reglas.
+        """
         with self._lock:
             now = self._clock.now()
             if self._retry_at is not None and now < self._retry_at:
                 return []
             saved: list[Camera] = []
+            self._forget_unanalyzed()
             try:
                 self._detector.prepare()
                 config = self._repositories.config.load()
                 for camera in self._repositories.cameras.list_all():
-                    if camera.status is not SensorStatus.ACTIVE or not camera.stream_url or self._held(camera, now):
+                    if (
+                        not camera.image_analysis or camera.status is not SensorStatus.ACTIVE
+                        or not camera.stream_url or self._held(camera, now)
+                    ):
                         continue
                     frame = self._frames.read(camera, now)
                     result = self._save(camera, frame, config, now)
@@ -248,6 +257,8 @@ class VisionController:
             camera = self._repositories.cameras.get(camera_id)
             if camera is None:
                 raise NotFoundError(f'No existe la cámara «{camera_id}».')
+            if not camera.image_analysis:
+                raise ValidationError(f'La cámara «{camera.name}» no se analiza con YOLO.')
             saved = self._save(camera, image, self._repositories.config.load(), self._clock.now())
             if saved is None:
                 raise NotFoundError(f'La cámara «{camera_id}» ya no existe.')
@@ -262,10 +273,27 @@ class VisionController:
             image = CapturePainter.paint(frame, people, camera, zone, now)
             capture = self._repositories.captures.save(camera.id, now, image)
         count = len(people) if frame is not None else None
-        saved = self._repositories.cameras.modify(camera.id, lambda current: current.with_analysis(count, now, capture))
+        sightings = tuple(self._area(person) for person in people)
+        saved = self._repositories.cameras.modify(
+            camera.id, lambda current: current.with_analysis(count, now, capture, sightings)
+        )
         if saved is not None:
             self._written[camera.id] = saved
         return saved
+
+    def _forget_unanalyzed(self) -> None:
+        """Borra el análisis que conserve una cámara que ya no se analiza (p. ej., de una versión anterior)."""
+        for camera in self._repositories.cameras.list_all():
+            if not camera.image_analysis and camera.without_analysis() is not camera:
+                self._repositories.cameras.modify(camera.id, lambda current: current.without_analysis())
+                self._written.pop(camera.id, None)
+
+    @staticmethod
+    def _area(person: PersonBox) -> Area:
+        """Recuadro de la persona en la imagen, acotado entre 0 y 1 y redondeado para guardarlo."""
+        left, top = min(max(person.left, 0.0), 1.0), min(max(person.top, 0.0), 1.0)
+        right, bottom = min(max(person.right, left), 1.0), min(max(person.bottom, top), 1.0)
+        return Area(round(left, 4), round(top, 4), round(right, 4), round(bottom, 4))
 
     def _held(self, current: Camera, now: datetime) -> bool:
         """``True`` mientras otra fuente controla el análisis de la cámara."""

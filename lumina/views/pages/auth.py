@@ -26,6 +26,7 @@ class LoginPage(PublicPage):
         ('Administrador', 'ana.lopez@lumina.es', 'admin123'),
         ('Seguridad', 'carlos.ruiz@lumina.es', 'seguridad123'),
         ('Gerente', 'marta.garcia@lumina.es', 'gerente123'),
+        ('Cajero', 'lucia.perez@lumina.es', 'cajero123'),
     )
     """Cuentas de ``data/usuarios.json`` que se ofrecen en modo demostración."""
 

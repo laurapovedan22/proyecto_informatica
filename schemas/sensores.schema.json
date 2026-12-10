@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:lumina:esquema:sensores",
   "title": "sensores.json",
-  "description": "Última lectura de cada sensor y cámaras de vigilancia con su último análisis de imagen (Sprint 2: H2.1, H2.4; YOLO: ampliación del Sprint 3). Los escriben el simulador, la maqueta IoT y el análisis de imagen.",
+  "description": "Última lectura de cada sensor y cámaras de vigilancia con su último análisis de imagen (Sprint 2: H2.1, H2.4; YOLO: ampliación del Sprint 3; vista en el plano y recuento sin duplicados: ampliación del 02/12/2026). Los escriben el simulador, la maqueta IoT y el análisis de imagen.",
   "type": "object",
   "required": [
     "sensores"
@@ -129,6 +129,11 @@
           "description": "Estado de la cámara.",
           "default": "activo"
         },
+        "analisis_imagen": {
+          "type": "boolean",
+          "description": "Si YOLO analiza la cámara. false = solo se muestra su vídeo, sin buscar personas (el parking). Sin el campo, se analiza.",
+          "default": true
+        },
         "personas": {
           "type": [
             "integer",
@@ -152,6 +157,57 @@
           ],
           "pattern": "^capturas/[A-Za-z0-9_-]+\\.jpg$",
           "description": "Imagen del último análisis con las personas recuadradas, relativa a la carpeta de datos (capturas/….jpg). Solo si vio a alguien."
+        },
+        "vista": {
+          "type": "object",
+          "description": "Parte del plano de la tienda que cubre la cámara, con coordenadas de 0 a 1. Las vistas de las cámaras de una zona se solapan; con ellas, el recuento de YOLO cuenta una sola vez a la persona que ven dos cámaras a la vez. Sin vista, la cámara no entra en el recuento.",
+          "required": [
+            "izquierda",
+            "arriba",
+            "derecha",
+            "abajo"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "izquierda": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Borde izquierdo (0 = izquierda del plano)."
+            },
+            "arriba": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Borde superior (0 = arriba del plano)."
+            },
+            "derecha": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Borde derecho; mayor que «izquierda»."
+            },
+            "abajo": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Borde inferior; mayor que «arriba»."
+            }
+          }
+        },
+        "detecciones": {
+          "type": "array",
+          "description": "Recuadro de cada persona que vio YOLO en el último fotograma, relativo a la imagen: [izquierda, arriba, derecha, abajo], de 0 a 1. Lo escribe el análisis de imagen.",
+          "items": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
         }
       }
     }

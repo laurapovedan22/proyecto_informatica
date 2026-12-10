@@ -17,8 +17,15 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from lumina.app import BackgroundCycle, LuminaApp
-from lumina.controllers import FixedClock, LiveSimulator, Services
-from lumina.models import ActuatorMode, AlertType, Sensor, SensorStatus, SensorType
+from lumina.controllers import (
+    FacilityController,
+    FixedClock,
+    HistoryController,
+    HistoryRecorder,
+    LiveSimulator,
+    Services,
+)
+from lumina.models import ActuatorMode, AlertType, Metric, Sensor, SensorStatus, SensorType
 from lumina.repositories import DataFormatError, Repositories
 from lumina.settings import AppSettings
 from scripts.simular_sensores import SensorSimulator
@@ -262,3 +269,66 @@ def test_live_motion_in_a_restricted_zone_raises_a_single_alert(
     assert 'mov-salida-emergencia' in created and 'mov-puerta-personal' in created
     assert len(created) == len(set(created))  # una sola alerta abierta por sensor, aunque se repita la detección
     assert 'mov-almacen' not in created  # ya tenía una alerta abierta en los datos de ejemplo
+
+
+# --- Sprint 4: los datos en vivo alimentan los históricos ----------------------------------------
+
+
+def test_live_data_add_an_hourly_sample_to_today(services: Services, repositories: Repositories) -> None:
+    clock = FixedClock(datetime(2026, 10, 14, 15, 10))
+    recorder = HistoryRecorder(repositories, clock)
+    status = FacilityController(repositories, clock).status()
+    saved = recorder.sample()
+    assert {reading.metric: reading.value for reading in saved} == {
+        Metric.OCCUPANCY: status.store.occupied,
+        Metric.PARKING: status.parking.occupied,
+        Metric.TEMPERATURE: status.climate.temperature,
+        Metric.HUMIDITY: status.climate.humidity,
+    }
+    assert {reading.timestamp for reading in saved} == {datetime(2026, 10, 14, 15)}  # muestra de las 15:00
+    assert len(repositories.readings.list_all()) == 52
+
+    clock.advance(timedelta(seconds=30))
+    assert recorder.sample() == ()  # como mucho una actualización por minuto
+    repositories.sensors.modify('aforo-tienda', lambda current: replace(current, value=120))
+    clock.advance(timedelta(minutes=1))
+    recorder.sample()  # misma hora: se actualiza la muestra, no se añade otra
+    readings = repositories.readings.list_all()
+    assert len(readings) == 52
+    current_hour = (Metric.OCCUPANCY, datetime(2026, 10, 14, 15))
+    assert [item.value for item in readings if (item.metric, item.timestamp) == current_hour] == [120]
+
+    clock.advance(timedelta(hours=1))
+    recorder.sample()  # nueva hora, nueva muestra
+    assert len(repositories.readings.list_all()) == 56
+    manager = services.users.get('usr-marta')
+    series = HistoryController(repositories, clock).series(Metric.OCCUPANCY, clock.today(), manager)
+    assert [item.timestamp.hour for item in series.readings][-2:] == [15, 16]
+
+
+def test_variables_without_operational_readings_are_not_recorded(repositories: Repositories) -> None:
+    repositories.sensors.modify('aforo-tienda', lambda current: replace(current, status=SensorStatus.ERROR))
+    repositories.sensors.modify('hum-tienda', lambda current: replace(current, value=None))
+    saved = HistoryRecorder(repositories, FixedClock(datetime(2026, 10, 14, 15, 10))).sample()
+    assert {reading.metric for reading in saved} == {Metric.PARKING, Metric.TEMPERATURE}  # nunca un cero inventado
+
+
+def test_the_history_keeps_a_bounded_number_of_readings(repositories: Repositories) -> None:
+    class SmallHistory(HistoryRecorder):
+        MAX_READINGS = 50
+
+    SmallHistory(repositories, FixedClock(datetime(2026, 10, 14, 15, 10))).sample()
+    readings = repositories.readings.list_all()
+    assert len(readings) == 50
+    oldest = [item for item in readings if item.timestamp == datetime(2026, 10, 13, 9)]
+    assert len(oldest) == 2  # de las cuatro lecturas más antiguas se han descartado dos
+    assert {item.metric for item in readings if item.timestamp == datetime(2026, 10, 14, 15)} == set(Metric)
+
+
+def test_each_live_cycle_simulates_and_samples_the_history(services: Services, monkeypatch: pytest.MonkeyPatch) -> None:
+    step, sample = Mock(), Mock()
+    monkeypatch.setattr(services.simulation, 'step', step)
+    monkeypatch.setattr(services.recorder, 'sample', sample)
+    LuminaApp(AppSettings(refresh_seconds=2.5), services=services)._live_cycle()
+    step.assert_called_once_with(2.5)
+    sample.assert_called_once_with()

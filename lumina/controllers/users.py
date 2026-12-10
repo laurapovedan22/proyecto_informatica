@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..models import Permission, Role, User, UserCounts
+from ..models import LogCategory, Permission, Role, User, UserCounts
 from ..repositories import DuplicateError, UserRepository
+from .activity import ActivityLog
 from .clock import Clock
 from .errors import AuthenticationError, NotFoundError, PermissionDeniedError, ValidationError
 from .security import IdGenerator, PasswordHasher, UserInputValidator
@@ -29,7 +30,8 @@ class UserController:
     modifica desde la gestión de usuarios (ver :meth:`Role.can_manage`).
     """
 
-    def __init__(self, users: UserRepository, hasher: PasswordHasher, clock: Clock) -> None:
+    def __init__(self, users: UserRepository, hasher: PasswordHasher, clock: Clock, activity: ActivityLog) -> None:
+        self._activity = activity
         self._users = users
         self._hasher = hasher
         self._clock = clock
@@ -80,21 +82,27 @@ class UserController:
 
         # El hash tarda: al guardar, en la misma transacción, se comprueba de nuevo el correo y que
         # quien da el alta siga teniendo la cuenta activa, el permiso y rango para asignar el perfil.
+        actor_name = actor.name
+
         def actor_still_allowed(users: list[User]) -> None:
+            nonlocal actor_name
             current = next((item for item in users if item.id == actor.id), None)
-            self._require_assignable(self._require_actor(current, Permission.MANAGE_USERS), role)
+            latest_actor = self._require_actor(current, Permission.MANAGE_USERS)
+            self._require_assignable(latest_actor, role)
+            actor_name = latest_actor.name
 
         try:
             self._users.add(user, check=actor_still_allowed)
         except DuplicateError as error:
             raise ValidationError('Ya existe una cuenta con ese correo electrónico.') from error
+        self._activity.record(actor_name, f'Alta de {user.name} como {role.label.lower()}', LogCategory.USERS)
         return NewUserCredentials(user=user, temporary_password=password)
 
     def update_account(self, user_id: str, name: str, email: str, actor: User) -> User:
         """Corrige el nombre o el correo de otra cuenta (la propia se edita en «Mi perfil»)."""
         clean_name = UserInputValidator.name(name)
         clean_email = UserInputValidator.email(email)
-        return self._change_account(user_id, actor, self._profile_change(clean_name, clean_email))
+        return self._change_account(user_id, actor, self._profile_change(clean_name, clean_email), 'Edición de cuenta')
 
     def change_role(self, user_id: str, role: Role, actor: User) -> User:
         """Asigna un perfil; a una solicitud pendiente, aprobarla es asignarle uno.
@@ -102,25 +110,31 @@ class UserController:
         Solo el superadministrador asigna o retira el perfil de administrador.
         """
         return self._change_account(
-            user_id, actor, lambda current: current if current.role is role else current.with_role(role), assigns=role
+            user_id, actor, lambda current: current if current.role is role else current.with_role(role),
+            f'Asignación de perfil {role.label.lower()}', assigns=role,
         )
 
     def set_active(self, user_id: str, active: bool, actor: User) -> User:
         """Desactiva una cuenta (no podrá iniciar sesión) o la vuelve a activar."""
         return self._change_account(
-            user_id, actor, lambda current: current if current.active == active else current.with_active(active)
+            user_id, actor, lambda current: current if current.active == active else current.with_active(active),
+            'Activación de cuenta' if active else 'Desactivación de cuenta'
         )
 
     def unlock(self, user_id: str, actor: User) -> User:
         """Desbloquea una cuenta bloqueada por intentos fallidos; su contador vuelve a cero."""
-        return self._change_account(user_id, actor, lambda current: current.unlocked() if current.locked else current)
+        return self._change_account(
+            user_id, actor, lambda current: current.unlocked() if current.locked else current, 'Desbloqueo de cuenta'
+        )
 
     # --- Perfil propio (cualquier usuario) -------------------------------------------------
 
     def update_profile(self, user_id: str, name: str, email: str, actor: User) -> User:
         clean_name = UserInputValidator.name(name)
         clean_email = UserInputValidator.email(email)
-        return self._change_own_account(user_id, actor, self._profile_change(clean_name, clean_email))
+        return self._change_own_account(
+            user_id, actor, self._profile_change(clean_name, clean_email), 'Actualización de los datos del perfil',
+        )
 
     def change_password(self, user_id: str, current: str, new: str, confirmation: str, actor: User) -> None:
         self._require_owner(user_id, actor)
@@ -138,7 +152,7 @@ class UserController:
                 raise AuthenticationError('La contraseña acaba de cambiar. Vuelve a intentarlo.')
             return latest.with_password_hash(new_hash)
 
-        self._change_own_account(user_id, actor, change)
+        self._change_own_account(user_id, actor, change, 'Cambio de contraseña')
 
     # --- Auxiliares -------------------------------------------------------------------------
 
@@ -147,19 +161,27 @@ class UserController:
         if user_id != actor.id:
             raise PermissionDeniedError('Solo puedes modificar tu propio perfil.')
 
-    def _change_own_account(self, user_id: str, actor: User, change: Callable[[User], User]) -> User:
+    def _change_own_account(self, user_id: str, actor: User, change: Callable[[User], User], action: str) -> User:
         """Comprueba la titularidad y el acceso sobre la cuenta vigente dentro de la transacción."""
         self._require_owner(user_id, actor)
 
+        changed = False
+
         def checked(current: User) -> User:
+            nonlocal changed
             if not current.can_sign_in:
                 raise AuthenticationError('Tu cuenta ya no tiene acceso.')
-            return change(current)
+            updated = change(current)
+            changed = updated is not current
+            return updated
 
-        return self._modify(user_id, checked)
+        updated = self._modify(user_id, checked)
+        if changed:
+            self._activity.record(updated.name, action, LogCategory.USERS)
+        return updated
 
     def _change_account(
-        self, user_id: str, actor: User, change: Callable[[User], User], *, assigns: Role | None = None
+        self, user_id: str, actor: User, change: Callable[[User], User], action: str, *, assigns: Role | None = None
     ) -> User:
         """Cambia otra cuenta comprobando, en la misma transacción, que el actor sigue pudiendo hacerlo.
 
@@ -170,14 +192,24 @@ class UserController:
         if user_id == actor.id:
             raise ValidationError('No puedes modificar tu propia cuenta desde la gestión de usuarios.')
 
+        changed = False
+        actor_name = actor.name
+
         def checked(current: User) -> User:
+            nonlocal changed, actor_name
             latest_actor = self._require_actor(self._users.get(actor.id), Permission.MANAGE_USERS)
             self._require_manageable(latest_actor, current)
             if assigns is not None:
                 self._require_assignable(latest_actor, assigns)
-            return change(current)
+            actor_name = latest_actor.name
+            updated = change(current)
+            changed = updated is not current
+            return updated
 
-        return self._modify(user_id, checked)
+        updated = self._modify(user_id, checked)
+        if changed:
+            self._activity.record(actor_name, f'{action}: {updated.name}', LogCategory.USERS)
+        return updated
 
     def _profile_change(self, name: str, email: str) -> Callable[[User], User]:
         def change(user: User) -> User:

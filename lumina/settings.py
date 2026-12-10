@@ -17,7 +17,7 @@ from pathlib import Path
 APP_NAME = 'Lumina'
 """Nombre que ve el usuario: título de la ventana y avisos."""
 
-APP_EDITION = 'Lumina Sprint 3'
+APP_EDITION = 'Lumina Sprint 4'
 """Nombre de esta entrega: el de su ejecutable y el de su carpeta de datos, para no mezclarlos con
 los de otras versiones de Lumina instaladas en el mismo equipo."""
 
@@ -80,8 +80,9 @@ class AppSettings:
     """Intervalo de reglas del servidor y refresco de las vistas (0 desactiva ambos)."""
     simulation: bool = True
     """Datos en vivo: en cada refresco la aplicación simula nuevas lecturas de los sensores que no
-    escriba otra fuente (la maqueta IoT o ``scripts/simular_sensores.py``). ``False`` muestra solo lo
-    que haya en los JSON."""
+    escriba otra fuente (la maqueta IoT o ``scripts/simular_sensores.py``) y la actividad de las cajas
+    (ventas, algún robo en la salida y las entregas del proveedor). ``False`` muestra solo lo que haya
+    en los JSON."""
     demo_mode: bool = True
     """Muestra las cuentas de demostración en la pantalla de inicio de sesión."""
     vision: bool = True

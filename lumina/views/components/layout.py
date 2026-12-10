@@ -70,11 +70,11 @@ class DefinitionRow(Box):
     def __init__(self, label: str = '', value: str | None = None, *, tone: ToneName = ToneName.POSITIVE) -> None:
         super().__init__(Theme.DEFINITION_ROW)
         with self:
-            self.leading = Box('min-w-0')
+            self.leading = Box(Theme.DEFINITION_LEADING)
             if label:
                 with self.leading:
                     Text(label)
-            self.trailing = Box(f'{Theme.BUTTON_ROW} justify-end text-right')
+            self.trailing = Box(Theme.DEFINITION_TRAILING)
             if value is not None:
                 with self.trailing:
                     StatusText(value, tone=tone)

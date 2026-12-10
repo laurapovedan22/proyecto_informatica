@@ -95,7 +95,47 @@
       "nombre": "Cámara 2 · Parking",
       "zona": "parking",
       "url": "/assets/camaras/parking.webm",
-      "estado": "activo"
+      "estado": "activo",
+      "analisis_imagen": false
+    },
+    {
+      "id": "cam-cajas",
+      "nombre": "Cámara 3 · Cajas",
+      "zona": "tienda",
+      "url": "/assets/camaras/tienda-cajas.webm",
+      "estado": "activo",
+      "vista": {
+        "izquierda": 0.0,
+        "arriba": 0.0,
+        "derecha": 0.662,
+        "abajo": 0.658
+      }
+    },
+    {
+      "id": "cam-pasillos",
+      "nombre": "Cámara 4 · Pasillos",
+      "zona": "tienda",
+      "url": "/assets/camaras/tienda-pasillos.webm",
+      "estado": "activo",
+      "vista": {
+        "izquierda": 0.338,
+        "arriba": 0.0,
+        "derecha": 1.0,
+        "abajo": 0.658
+      }
+    },
+    {
+      "id": "cam-entrada",
+      "nombre": "Cámara 5 · Entrada",
+      "zona": "tienda",
+      "url": "/assets/camaras/tienda-entrada.webm",
+      "estado": "activo",
+      "vista": {
+        "izquierda": 0.338,
+        "arriba": 0.342,
+        "derecha": 1.0,
+        "abajo": 1.0
+      }
     }
   ]
 }

@@ -1,7 +1,7 @@
 [project]
 name = "lumina"
-version = "0.3.0"
-description = "Lumina · Sprint 3: configuración, reglas, alertas, actuadores y análisis de imagen con YOLO (aplicación de escritorio con NiceGUI)."
+version = "0.4.0"
+description = "Lumina · Sprint 4: históricos, actividad, permisos y validación final, con análisis de imagen con YOLO (aplicación de escritorio con NiceGUI)."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -26,7 +26,8 @@ files = ["main.py", "lumina", "scripts", "tests"]
 
 [[tool.mypy.overrides]]
 # YOLO, PyTorch y OpenCV se cargan solo al analizar imágenes y pueden no estar instalados: se tratan como Any.
-module = ["ultralytics", "ultralytics.*", "torch", "torch.*", "cv2", "cv2.*", "numpy", "numpy.*"]
+# PyAV (av) solo lo usa scripts/recortar_camaras.py para generar los vídeos de las cámaras interiores.
+module = ["ultralytics", "ultralytics.*", "torch", "torch.*", "cv2", "cv2.*", "numpy", "numpy.*", "av", "av.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 
-from ..models import Permission, SystemConfig, User
+from ..models import LogCategory, Permission, SystemConfig, User
 from ..repositories import Repositories
+from .activity import ActivityLog
 from .authorization import require_actor
 from .errors import PermissionDeniedError, ValidationError
 from .rules import RulesController
@@ -27,7 +28,8 @@ class ConfigurationChanges:
 class ConfigurationController:
     """Valida y guarda de forma atómica; evalúa las reglas tras confirmar el cambio."""
 
-    def __init__(self, repositories: Repositories, rules: RulesController) -> None:
+    def __init__(self, repositories: Repositories, rules: RulesController, activity: ActivityLog) -> None:
+        self._activity = activity
         self._repositories = repositories
         self._rules = rules
 
@@ -37,9 +39,11 @@ class ConfigurationController:
     def update(self, changes: ConfigurationChanges, actor: User) -> SystemConfig:
         PermissionDeniedError.require(actor, Permission.CONFIGURE_SYSTEM)
         self._validate(changes)
+        actor_name = actor.name
 
         def change(current: SystemConfig) -> SystemConfig:
-            require_actor(self._repositories.users, actor, Permission.CONFIGURE_SYSTEM)
+            nonlocal actor_name
+            actor_name = require_actor(self._repositories.users, actor, Permission.CONFIGURE_SYSTEM).name
             if changes.restricted_zone_ids - {zone.id for zone in current.zones}:
                 raise ValidationError('Alguna de las zonas ya no existe. Vuelve a cargar la configuración.')
             return replace(
@@ -53,6 +57,14 @@ class ConfigurationController:
             )
 
         updated = self._repositories.config.modify(change)
+        self._activity.record(
+            actor_name,
+            f'Configuración actualizada: umbral {updated.fan_threshold:g} °C, '
+            f'crítica {updated.critical_temperature:g} °C, aforo {updated.max_occupancy}, '
+            f'plazas {updated.parking_spaces}, vigencia {updated.max_reading_age_minutes or 0} min; '
+            f'zonas restringidas: {tuple(zone.name for zone in updated.zones if zone.restricted)}',
+            LogCategory.CONFIGURATION,
+        )
         self._rules.evaluate()
         return updated
 
