@@ -7,8 +7,9 @@ import threading
 from functools import partial
 from typing import ClassVar, NoReturn
 
-from ..models import User
+from ..models import LogCategory, User
 from ..repositories import DuplicateError, UserRepository
+from .activity import ActivityLog
 from .clock import Clock
 from .errors import AuthenticationError, ValidationError
 from .security import IdGenerator, PasswordHasher, UserInputValidator
@@ -22,7 +23,8 @@ class AuthController:
     MAX_FAILED_ATTEMPTS: ClassVar[int] = 3
     """Contraseñas incorrectas seguidas que bloquean la cuenta hasta que la desbloquee un administrador."""
 
-    def __init__(self, users: UserRepository, hasher: PasswordHasher, clock: Clock) -> None:
+    def __init__(self, users: UserRepository, hasher: PasswordHasher, clock: Clock, activity: ActivityLog) -> None:
+        self._activity = activity
         self._users = users
         self._hasher = hasher
         self._clock = clock
@@ -54,6 +56,7 @@ class AuthController:
             if signed_in is None:
                 raise AuthenticationError('Correo o contraseña incorrectos.')
             self._open_sessions.add(signed_in.id)
+        self._activity.record(signed_in.name, 'Inicio de sesión', LogCategory.SESSION)
         return signed_in
 
     def _sign_in(self, current: User, *, password_hash: str) -> User:
@@ -69,7 +72,21 @@ class AuthController:
 
     def _reject_password(self, user: User) -> NoReturn:
         """Anota el intento fallido en la versión actual de la cuenta y avisa de cuántos quedan."""
-        failed = self._users.modify(user.id, partial(self._count_failure, password_hash=user.password_hash))
+        counted = False
+
+        def count_failure(current: User) -> User:
+            nonlocal counted
+            # Si la contraseña ha cambiado mientras se comprobaba, el intento no se cuenta contra la nueva.
+            if current.locked or current.password_hash != user.password_hash:
+                return current
+            counted = True
+            return current.with_failed_attempt(self.MAX_FAILED_ATTEMPTS)
+
+        failed = self._users.modify(user.id, count_failure)
+        # Solo se registran los intentos contados: como mucho tres por cuenta hasta que se desbloquea,
+        # para que nadie pueda desplazar las entradas antiguas repitiendo intentos.
+        if failed is not None and counted:
+            self._activity.record(failed.name, self._failure_action(failed), LogCategory.SESSION)
         if failed is not None and failed.locked:
             raise self._locked_error()
         remaining = self.MAX_FAILED_ATTEMPTS - failed.failed_attempts if failed is not None else 0
@@ -78,11 +95,10 @@ class AuthController:
         left = 'Te queda 1 intento' if remaining == 1 else f'Te quedan {remaining} intentos'
         raise AuthenticationError(f'Correo o contraseña incorrectos. {left} antes de que se bloquee la cuenta.')
 
-    def _count_failure(self, current: User, *, password_hash: str) -> User:
-        # Si la contraseña ha cambiado mientras se comprobaba, el intento no se cuenta contra la nueva.
-        if current.locked or current.password_hash != password_hash:
-            return current
-        return current.with_failed_attempt(self.MAX_FAILED_ATTEMPTS)
+    def _failure_action(self, failed: User) -> str:
+        if failed.locked:
+            return f'Cuenta bloqueada tras {self.MAX_FAILED_ATTEMPTS} contraseñas incorrectas seguidas'
+        return f'Contraseña incorrecta ({failed.failed_attempts} de {self.MAX_FAILED_ATTEMPTS})'
 
     def _locked_error(self) -> AuthenticationError:
         return AuthenticationError(
@@ -93,8 +109,11 @@ class AuthController:
     def logout(self, user_id: str) -> None:
         # Con el mismo cerrojo que el inicio de sesión, para que no se crucen el de una y el otro.
         with self._sessions_lock:
-            self._users.modify(user_id, lambda current: current.signed_out())
+            signed_out = self._users.modify(user_id, lambda current: current.signed_out())
             self._open_sessions.discard(user_id)  # después de guardar: si falla, close_sessions lo reintenta
+
+        if signed_out is not None:
+            self._activity.record(signed_out.name, 'Cierre de sesión', LogCategory.SESSION)
 
     def close_sessions(self) -> None:
         """Cierra las sesiones iniciadas desde este proceso y no cerradas después.
@@ -131,11 +150,13 @@ class AuthController:
             self._users.add(user)  # comprueba de nuevo el correo, ya con el fichero bloqueado
         except DuplicateError as error:
             raise ValidationError('Ya existe una cuenta con ese correo electrónico.') from error
+        self._activity.record(user.name, 'Solicitud de cuenta registrada', LogCategory.USERS)
         return user
 
     def session_user(self, user_id: str | None) -> User | None:
         """Usuario de una sesión, o ``None`` si ya no existe o ha perdido el acceso."""
         if user_id is None:
             return None
-        user = self._users.get(user_id)
+        # Autorizar exige la cuenta actual, sin recurrir a la caché de tolerancia de las consultas.
+        user = self._users.modify(user_id, lambda current: current)
         return user if user is not None and user.can_sign_in else None

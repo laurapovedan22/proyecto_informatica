@@ -65,8 +65,11 @@ class Theme:
 
     ASSETS_URL = '/assets'
     ICON_URL = f'{ASSETS_URL}/logo-icono.png'
+    CAMERAS_URL = f'{ASSETS_URL}/camaras'
+    """Grabaciones de las cámaras (``assets/camaras``); solo con sesión de supervisión (:mod:`lumina.views.media`)."""
     CAPTURES_URL = '/capturas'
-    """Imágenes del análisis con YOLO: la carpeta ``capturas/`` de los datos (``DataFiles.CAPTURES``)."""
+    """Imágenes del análisis con YOLO: la carpeta ``capturas/`` de los datos (``DataFiles.CAPTURES``).
+    Solo con sesión de supervisión, como las grabaciones."""
 
     # Tipografía (los márgenes van aparte para poder omitirlos) ---------------------------------
     H1 = 'text-2xl font-medium leading-tight'
@@ -79,7 +82,7 @@ class Theme:
     STRONG = 'font-medium'
 
     # Estructura -------------------------------------------------------------------------------
-    BODY = f'{Palette.TEXT.text} {Palette.PAPER.bg}'
+    BODY = f'break-words {Palette.TEXT.text} {Palette.PAPER.bg}'
     SHELL = f'w-full min-h-screen flex flex-col sm:flex-row {Palette.PAPER.bg}'
     SIDEBAR = (
         f'w-full sm:w-[180px] shrink-0 flex flex-col px-3.5 py-3.5 sm:py-[22px] {Palette.SOFT.bg} '
@@ -97,7 +100,7 @@ class Theme:
     PAGE_HEADER = 'mb-6'
 
     # Bloques ----------------------------------------------------------------------------------
-    PANEL = f'w-full border {Palette.LINE.border} rounded p-[18px]'
+    PANEL = f'w-full min-w-0 border {Palette.LINE.border} rounded p-[18px]'
     PANEL_SPACING = 'mb-[18px]'
     TWO_COLUMNS = 'grid grid-cols-1 md:grid-cols-2 md:gap-x-[18px] w-full'
     METRIC_GRID = 'grid grid-cols-2 gap-3 mb-[22px] w-full'
@@ -109,7 +112,11 @@ class Theme:
         f'{Palette.WARN.bg} {Palette.WARN_TEXT.text}'
     )
     TOOLBAR = 'w-full flex flex-wrap items-center justify-between gap-3 mb-[18px]'
-    DEFINITION_ROW = f'flex items-center justify-between gap-3 py-2.5 border-b last:border-b-0 {Palette.LINE.border}'
+    DEFINITION_ROW = (
+        f'flex flex-wrap items-center justify-between gap-3 py-2.5 border-b last:border-b-0 {Palette.LINE.border}'
+    )
+    DEFINITION_LEADING = 'min-w-0 max-w-full'
+    DEFINITION_TRAILING = 'flex flex-wrap min-w-0 max-w-full items-center justify-end gap-2 text-right break-all'
     BUTTON_ROW = 'flex flex-wrap items-center gap-2'
     NOTE = f'mt-3 text-xs {Palette.MUTED.text}'
     READING_NOTE = f'mb-4 text-xs {Palette.MUTED.text}'
@@ -147,8 +154,17 @@ class Theme:
         """Ancho dinámico de una barra, limitado al espacio disponible."""
         return f'width: {min(max(ratio, 0.0), 1.0) * 100:.2f}%'
 
+    HISTORY_CONTROLS = 'grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-[640px] mb-5'
+    CHART = 'grid gap-3 w-full min-w-0 mb-4'
+    BAR_ROW = 'grid grid-cols-[42px_minmax(0,1fr)_64px] items-center gap-2 w-full text-xs'
+    BAR_TRACK = f'w-full h-3 {Palette.SOFT.bg}'
+    SIGNED_TRACK = 'grid grid-cols-2 w-full'
+    NEGATIVE_TRACK = f'flex justify-end h-3 {Palette.SOFT.bg} border-r {Palette.LINE.border}'
+    BAR = f'h-3 {Palette.GREEN.bg}'
+    CHART_NUMBER = 'text-right tabular-nums'
+
     # Tablas -----------------------------------------------------------------------------------
-    TABLE_WRAPPER = 'w-full overflow-x-auto'
+    TABLE_WRAPPER = 'w-full min-w-0 max-w-full overflow-x-auto'
     TABLE = 'w-full border-collapse text-[13px] text-left'
     TH = f'px-2 py-2.5 font-medium align-middle border-b {Palette.LINE.border} {Palette.SOFT.bg}'
     TD = f'px-2 py-2.5 align-middle border-b {Palette.LINE.border} break-words'
@@ -157,7 +173,7 @@ class Theme:
     DIALOG = f'w-full max-w-[420px] rounded p-[18px] shadow-lg {Palette.PAPER.bg} {Palette.TEXT.text}'
     CODE = f'border {Palette.LINE.border} {Palette.SOFT.bg} select-all'
     FORM = 'grid gap-4 w-full max-w-[440px]'
-    FIELD = 'grid gap-[5px] w-full'
+    FIELD = 'grid gap-[5px] w-full min-w-0'
     FIELD_CONTROL = 'w-full'
     AUTH_PAGE = f'w-full min-h-screen flex justify-center px-6 pt-10 pb-[54px] {Palette.PAPER.bg}'
     AUTH_INNER = 'w-full max-w-[350px]'

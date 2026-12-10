@@ -14,12 +14,16 @@ from lumina.repositories import DataFormatError, JsonFile, Record, Repositories
 
 
 def test_sample_data_loads(repositories: Repositories) -> None:
-    assert len(repositories.users.list_all()) == 5  # superadministradora, dos administradores, seguridad y gerente
+    # superadministradora, dos administradores, seguridad, gerente y cajera
+    assert len(repositories.users.list_all()) == 6
     assert {sensor.type for sensor in repositories.sensors.list_all()} >= {
         SensorType.TEMPERATURE, SensorType.HUMIDITY, SensorType.MOTION, SensorType.PEOPLE_COUNTER,
     }
-    assert len(repositories.cameras.list_all()) == 2
-    assert len(repositories.actuators.list_all()) == 3
+    assert len(repositories.cameras.list_all()) == 5  # almacén, parking y las tres interiores de la tienda
+    assert len(repositories.actuators.list_all()) == 4  # ventilador, LED, alarma y alarma del arco antirrobo
+    assert len(repositories.products.list_all()) == 15
+    assert [gate.id for gate in repositories.gates.list_all()] == ['arco-salida']
+    assert len(repositories.sales.list_all()) == 4
     assert len(repositories.readings.list_all()) == 48
     assert repositories.config.load().max_occupancy == 150
 

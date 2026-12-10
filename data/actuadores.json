@@ -26,6 +26,15 @@
       "encendido": true,
       "modo": "automatico",
       "actualizado_en": "2026-10-14T14:25:00"
+    },
+    {
+      "id": "alarma-arco",
+      "nombre": "Alarma del arco antirrobo",
+      "tipo": "alarma",
+      "zona": "tienda",
+      "encendido": false,
+      "modo": "automatico",
+      "actualizado_en": "2026-10-14T09:00:00"
     }
   ]
 }

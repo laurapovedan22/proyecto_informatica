@@ -5,8 +5,10 @@ from __future__ import annotations
 from fastapi.responses import RedirectResponse
 from nicegui import ui
 
+from ..models import User
+from ..repositories import DataFormatError
 from .context import ViewContext
-from .pages import ProtectedPage, PublicPage
+from .pages import Page, ProtectedPage, PublicPage
 from .routes import Route
 
 
@@ -22,12 +24,18 @@ class Router:
     def __init__(self, context: ViewContext) -> None:
         self._context = context
 
-    def add_root(self) -> None:
-        context = self._context
+    def _current_user(self) -> User | None:
+        """Falla sin autorizar si las cuentas están dañadas; permite mostrar el acceso y reintentar."""
+        try:
+            return self._context.session().current_user()
+        except (DataFormatError, OSError) as error:
+            Page.report_data_error(error, 'No se ha podido comprobar tu sesión')
+            return None
 
+    def add_root(self) -> None:
         @ui.page(Route.ROOT)
         def root() -> RedirectResponse:
-            user = context.session().current_user()
+            user = self._current_user()
             return RedirectResponse(Route.DASHBOARD if user is not None else Route.LOGIN)
 
     def add_public(self, page_type: type[PublicPage]) -> None:
@@ -35,7 +43,7 @@ class Router:
 
         @ui.page(page_type.route, title=self._title(page_type.title))
         def build_public() -> RedirectResponse | None:
-            if context.session().current_user() is not None:
+            if self._current_user() is not None:
                 return RedirectResponse(Route.DASHBOARD)
             page_type(context).build()
             return None
@@ -45,7 +53,7 @@ class Router:
 
         @ui.page(page_type.route, title=self._title(page_type.title))
         def build_protected() -> RedirectResponse | None:
-            user = context.session().current_user()
+            user = self._current_user()
             if user is None:
                 return RedirectResponse(Route.LOGIN)
             if not page_type.allows(user):

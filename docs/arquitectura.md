@@ -1,4 +1,4 @@
-# Arquitectura de Lumina (Sprints 1 a 3)
+# Arquitectura de Lumina (Sprints 1 a 4)
 
 Lumina sigue el patrón **Modelo–Vista–Controlador** del anteproyecto (apartado 4.1.3): Python
 para la lógica, NiceGUI para la interfaz y ficheros JSON como almacenamiento de la fase 1. Se
@@ -8,27 +8,35 @@ ejecuta como aplicación de escritorio: un servidor local (solo `127.0.0.1`) y u
 
 ```mermaid
 flowchart LR
-    U(["Usuario<br/>gerente · seguridad · administrador · superadministrador"])
+    U(["Usuario<br/>cajero · gerente · seguridad · administrador · superadministrador"])
     subgraph V["Vista · lumina/views (NiceGUI)"]
         R["Router<br/>sesión y permiso por ruta"]
-        P["Páginas<br/>Login · Registro · Dashboard · Usuarios · Mi perfil · Supervisión · Configuración"]
-        K["Componentes<br/>menú, indicadores, cámaras, tablas, formularios"]
+        P["Páginas<br/>Login · Registro · Dashboard · Usuarios · Mi perfil · Supervisión · Caja · Inventario · Configuración · Históricos · Registros"]
+        K["Componentes<br/>menú con avisos de alertas y de stock, indicadores, cámaras, recuento, arco, tablas, formularios, gráficas y actividad"]
         L["LiveData<br/>revalidación y refresco periódico"]
+        LU["LiveUpdates<br/>alertas y equipos al instante"]
+        PM["ProtectedMedia<br/>vídeos e imágenes solo con sesión de supervisión"]
     end
     subgraph C["Controlador · lumina/controllers (sin NiceGUI)"]
         A["AuthController<br/>login · bloqueo por intentos · registro · logout"]
         UC["UserController<br/>cuentas · roles · jerarquía · perfil"]
         FC["FacilityController · SupervisionController<br/>establecimiento, alertas y equipos"]
         FA["FacilityAnalyzer<br/>vigencia · contadores · ambiente · movimiento"]
+        RF["ReadingFilter<br/>ruido o avería: última lectura válida"]
         CFG["ConfigurationController<br/>validación y guardado"]
         RE["RulesController<br/>alertas y ventilación automática"]
+        H["HistoryController · ActivityLog<br/>periodos y registro de actividad"]
         S["PasswordHasher · UserInputValidator"]
         LS["LiveSimulator<br/>lecturas en vivo"]
         VC["VisionController<br/>análisis de imagen: personas por cámara"]
-        Y["YoloPersonDetector · VideoFrameReader<br/>YOLO (ultralytics) y OpenCV, cargados al usarse"]
+        Y["YoloPersonDetector · OnnxPersonDetector · VideoFrameReader<br/>YOLO (ultralytics o ONNX con OpenCV), cargados al usarse"]
+        HF["HeadcountFusion<br/>personas distintas entre cámaras"]
+        INV["InventoryController · CheckoutController<br/>stock, ventas y avisos de «Sin stock»"]
+        AT["AntiTheftController<br/>arco, etiquetas, robo o falsa alarma"]
+        SS["StoreSimulator<br/>clientes, robos y proveedor en vivo"]
     end
     subgraph M["Modelo · lumina/models + lumina/repositories"]
-        E["Entidades<br/>User, Sensor, Camera, Actuator, Alert, Reading, SystemConfig"]
+        E["Entidades<br/>User, Sensor, Camera, Actuator, Alert, Reading, SystemConfig, LogEntry, Product, Sale, Gate, Area"]
         I["Interfaces de repositorio"]
         J["Repositorios JSON<br/>validación, caché y escritura atómica"]
         CR["FileCaptureRepository<br/>imágenes marcadas"]
@@ -51,6 +59,12 @@ flowchart LR
     CFG -- "tras guardar" --> RE
     RE --> FA
     RE --> I
+    P --> H --> I
+    A --> H
+    UC --> H
+    RE --> H
+    CFG --> H
+    FC --> H
     T["LuminaApp: un temporizador del servidor"] --> RE
     J -. "implementa" .-> I
     J --> E
@@ -61,6 +75,22 @@ flowchart LR
     VC -- "cameras.modify y captura (BackgroundCycle)" --> I
     CR -. "implementa" .-> I
     CR <--> CP
+    FC -- "recuento de la tienda" --> HF
+    P -- "cobrar · reponer" --> INV
+    P -- "simular robo" --> AT
+    INV --> I
+    INV --> H
+    AT --> INV
+    AT --> I
+    SS -- "ventas, robos y entregas (BackgroundCycle)" --> INV
+    SS --> AT
+    AT -- "¿se acaba de cobrar?" --> I
+    FC --> RF --> FA
+    RE --> RF
+    J -- "alerta o equipo guardado" --> LU
+    LU -- "recarga al instante" --> P
+    U -- "GET /assets/camaras · /capturas" --> PM
+    PM --> CP
 ```
 
 ## Capas y reglas
@@ -69,7 +99,7 @@ flowchart LR
 | ---- | ------- | --------------- | ----- |
 | Modelo | `lumina/models` | Entidades inmutables, enumerados y variables calculadas (`UserCounts`, `FacilityStatus`, `SupervisionSnapshot`…) | Sin dependencias de E/S |
 | Modelo | `lumina/repositories` | Contratos de lectura/escritura (`interfaces.py`) y su implementación JSON | Solo aquí se tocan ficheros |
-| Controlador | `lumina/controllers` | Acceso, usuarios, supervisión, configuración y reglas | No importa NiceGUI: se prueba sin interfaz |
+| Controlador | `lumina/controllers` | Acceso, usuarios, supervisión, configuración, reglas, históricos y actividad | No importa NiceGUI: se prueba sin interfaz |
 | Vista | `lumina/views` | Pantallas (una clase por pantalla), componentes y tema visual | No lee ficheros; solo Python (sin JavaScript, CSS ni HTML a mano) |
 | Arranque | `main.py`, `lumina/launcher.py`, `lumina/app.py` | Prepara el proceso, une las tres capas, programa la simulación en vivo y el análisis de imagen (`BackgroundCycle`) y abre la ventana | — |
 
@@ -80,7 +110,9 @@ Las reglas se comprueban automáticamente: `mypy --strict` (tipos), `tests/test_
 
 1. **Rutas.** `Router` registra cada pantalla en NiceGUI. En cada visita comprueba la sesión
    (el `id` del usuario en `app.storage.user`) y el permiso del rol; si no procede, redirige al
-   inicio de sesión o al dashboard sin llegar a construir la página.
+   inicio de sesión o al dashboard sin llegar a construir la página. Autorizar exige una lectura
+   estricta de la cuenta; si las cuentas están dañadas, el router muestra el acceso con aviso
+   y permite reintentar cuando los datos se recuperan.
 2. **Acciones.** Un botón llama a un método del controlador a través de `ProtectedPage.act()` o
    `act_async()` (acciones que evalúan reglas, ejecutadas en un hilo). Ambas variantes
    vuelven a leer la sesión y el permiso en ese momento y muestran el resultado (o el error de
@@ -99,6 +131,9 @@ Las reglas se comprueban automáticamente: `mypy --strict` (tipos), `tests/test_
    cambiado. Si falla la primera lectura, `value` es `None`, se avisa y se sigue reintentando;
    los bloques independientes del dashboard siguen visibles. Tras una lectura válida se
    conserva ese valor durante fallos posteriores. Un intervalo de cero desactiva el refresco periódico.
+   Desde la revisión del 09/12/2026, las alertas y los equipos no esperan al refresco: al guardarse,
+   el repositorio avisa, `LiveUpdates` anota el cambio y cada pantalla abierta lo comprueba cada 0,25 s
+   y se recarga con su propia sesión. Las reglas se evalúan cada segundo como mucho.
 
 ### Sensores y refresco (H2.1–H2.4)
 
@@ -139,7 +174,8 @@ nunca una ausencia de movimiento inventada. Las reglas y sus prioridades están 
 `SensorSimulator` escribe sensores; la aplicación los consulta y genera alertas o modifica
 equipos mediante `RulesController`. El simulador conserva el modo aleatorio y añade
 escenarios deterministas de calor, crítica, movimiento, normalidad y fallo. No escribe
-históricos.
+históricos: con los datos en vivo, la aplicación anota en cada ciclo la muestra horaria del
+histórico con `HistoryRecorder` (ver más abajo).
 
 **Datos en vivo.** Mientras no haya maqueta física, la propia aplicación hace de sensores:
 `LuminaApp` programa un `BackgroundCycle` que, cada `LUMINA_REFRESH_SECONDS`, ejecuta
@@ -155,6 +191,16 @@ lecturas ausentes ni repara sensores en error o desactualizados, y si otra fuent
 sensor (la maqueta, `SensorSimulator` y sus escenarios…) se lo deja durante dos minutos desde
 su última escritura, de modo que los escenarios de demostración se comportan como antes.
 `LUMINA_SIMULATION=false` la desactiva; los tests la desactivan por defecto.
+
+**Históricos en vivo.** Tras cada ciclo de simulación, `HistoryRecorder.sample()` calcula con
+`FacilityAnalyzer` el aforo, las plazas ocupadas, la temperatura y la humedad de la zona principal
+a partir de las lecturas operativas y las guarda en `historicos.json` como la muestra de la hora en
+curso (`HH:00`, el mismo formato horario que los datos de ejemplo). Mientras la hora no termina,
+esa muestra se actualiza con el valor más reciente como mucho una vez por minuto; al cambiar de
+hora empieza otra. `ReadingRepository.record` sustituye la lectura de la misma variable e instante
+en una sola escritura atómica y conserva como máximo 5000 lecturas, descartando las más antiguas.
+Una variable sin lecturas operativas no se anota: nunca se inventa un cero. Así «Hoy» crece en
+directo en Históricos, que ya se refrescaba con `LiveData`.
 
 **Cámaras.** `CameraTile` reproduce en bucle, sin sonido ni controles, el vídeo de la URL de la
 cámara (`.mp4`, `.webm`…), con el rótulo «EN DIRECTO», la hora sobreimpresa que avanza cada
@@ -199,7 +245,7 @@ Guardar configuración o devolver un ventilador a automático evalúa las reglas
 con intervalo 0. Tanto el ciclo como esas acciones ejecutan el controlador en un hilo,
 sin bloquear el bucle de eventos. Cualquier excepción del ciclo se anota en el diagnóstico
 y permite el siguiente intento. Al cerrar se cancela el temporizador y se espera la
-evaluación en curso antes de terminar; no se crea un registro de actividad de negocio.
+evaluación en curso antes de terminar. Las acciones confirmadas se anotan en el registro de actividad.
 
 El motor no importa NiceGUI y recibe `Clock`; las pruebas lo llaman directamente con
 `FixedClock`. Temperatura ≥ crítica, movimiento operativo en zona restringida y sensor
@@ -258,6 +304,7 @@ sequenceDiagram
     App->>Rules: evaluate() (su propio temporizador)
     Rules->>Repo: cámaras con personas en zonas restringidas
     Rules->>Repo: alerts.add(persona_zona_restringida, captura) y actuators.modify(LED y alarma)
+    Rules->>Repo: logs.append(«Sistema»: alerta y equipos) · registro del Sprint 4
 ```
 
 El análisis de una cámara es una lectura más, guardada en la propia cámara: la regla lo trata como
@@ -265,10 +312,14 @@ el movimiento de su zona. `VisionController` no importa NiceGUI, YOLO ni OpenCV;
 `PersonDetector` y un `FrameReader`, así que los tests usan otros de prueba y el detector se puede
 sustituir (otro modelo, otra biblioteca o una cámara que ya detecte personas). `controllers/yolo.py`
 es el único módulo que importa ultralytics y OpenCV, y lo hace la primera vez que se usan: sin ellos
-(o en el ejecutable, que no los incluye) el estado del análisis es «No disponible» y el resto de la
-aplicación funciona igual. Si otro programa escribe el análisis de una cámara, el ciclo se lo deja
+el estado del análisis es «No disponible» y el resto de la aplicación funciona igual. Desde la
+versión final, `person_detector` elige `YoloPersonDetector` si está ultralytics y, si no, el mismo
+modelo exportado a ONNX con `OnnxPersonDetector` (módulo DNN de OpenCV), que es el del ejecutable. Si otro programa escribe el análisis de una cámara, el ciclo se lo deja
 dos minutos. Las imágenes se guardan con nombres únicos en `capturas/` (carpeta de datos), se
 referencian desde los JSON con rutas relativas y se sirven en `/capturas`.
+Integrado en el Sprint 4 el 02/12/2026, el alta de la alerta de una cámara pasa por el mismo
+`RulesController._create_alert` que la de un sensor, así que queda anotada en `registros.json`
+como «Sistema» (categoría Alerta), igual que el encendido automático del LED y la alarma.
 
 ### Inicio de sesión (H1.2)
 
@@ -340,7 +391,17 @@ Los permisos salen de los casos de uso del anteproyecto (`lumina/models/enums.py
 | `ver_historicos` (históricos y estadísticas) | ✓ | ✓ | ✓ | ✓ | 4 |
 | `ver_registros` (conectados y actividad) | | | ✓ | ✓ | 4 |
 
-**Jerarquía de cuentas.** Superadministrador > administrador > seguridad y gerencia. Una cuenta
+Versión final (02/12/2026): perfil **Cajero** y tres permisos nuevos.
+
+| Permiso | Cajero | Gerente | Seguridad | Administrador | Superadministrador |
+| ------- | :----: | :-----: | :-------: | :-----------: | :----------------: |
+| `ver_establecimiento`, `ver_historicos` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `vender` (Caja) | ✓ | | | ✓ | ✓ |
+| `ver_inventario` (stock, ventas y avisos de stock) | ✓ | ✓ | | ✓ | ✓ |
+| `gestionar_inventario` (reponer) | | | | ✓ | ✓ |
+| `gestionar_alertas` (también «Simular robo») | | | ✓ | ✓ | ✓ |
+
+**Jerarquía de cuentas.** Superadministrador > administrador > seguridad, gerencia y caja. Una cuenta
 con `gestionar_usuarios` solo modifica cuentas de rango inferior al suyo y solo asigna perfiles
 inferiores (`Role.can_manage`, `User.can_manage`). Por eso **los administradores no se pueden
 modificar entre sí** ni dar de alta o ascender administradores: el superadministrador es quien
@@ -383,11 +444,95 @@ aleatoria por ejecución) y al cerrarla la cuenta queda desconectada.
 `main.py` → `Launcher` (registro de diagnóstico en el ejecutable, bloqueo de instancia, sesiones de
 la ventana, datos iniciales) → `LuminaApp` (une Modelo, Controlador y Vista) → NiceGUI en modo
 nativo: servidor en `127.0.0.1` y ventana con pywebview. `scripts/empaquetar.py` lo convierte en
-ejecutable con PyInstaller, sin YOLO, PyTorch ni OpenCV.
+ejecutable con PyInstaller. Desde la versión final lleva OpenCV, NumPy, Pillow y el modelo ONNX
+(análisis de imagen y recuento), pero no ultralytics ni PyTorch, que lo harían pesar cerca de 1 GB.
+Si la carpeta de datos del usuario es de una versión anterior, `DataFolder.upgrade_from` le añade
+una sola vez los ficheros y elementos de ejemplo que le faltan y el vídeo de las cámaras de ejemplo
+que no lo tenían, sin cambiar ningún valor que ya tuviera.
 
-## Cómo crece en los siguientes sprints
+## Evolución tras la entrega final
 
-- **Sprint 4**: históricos, estadísticas, registros y validación final. No se añaden a esta entrega.
+La fase 1 queda entregada con H1.1–H4.3. La validación está en [validacion-final.md](validacion-final.md).
 - **Fase 2 (base de datos)**: basta con implementar las interfaces de `repositories/interfaces.py`
   (p. ej. `SqlUserRepository`) y pasar otro `Repositories` a `Services.create()`; controladores y
   vistas no cambian.
+
+
+## Históricos, auditoría y adaptación (H4.1–H4.3)
+
+`HistoryController.snapshot(metric, day, actor)` revalida el permiso contra la cuenta vigente
+y lee una vez el histórico. `HistorySnapshot` contiene días, serie seleccionada y series de
+aforo/parking del mismo periodo. `HistorySeries` ordena por hora, calcula máximo y empates,
+últimas lecturas y escala; los valores no finitos se omiten con aviso. Los días siempre
+incluyen Hoy y Ayer y todas las fechas disponibles, aunque falte una variable en alguno.
+`HistoryPage` conserva sus selectores fuera del bloque refrescable. `BarChart` es un
+componente Python con barras, origen para valores negativos y descripción accesible.
+
+`ActivityLog` se inyecta una vez en autenticación, usuarios, configuración, supervisión y
+reglas. Cada operación confirma su escritura atómica y después llama a `record`.
+Las excepciones ordinarias de escritura del registro se anotan en el diagnóstico, sin
+invalidar la acción principal. Las reglas registran cada cambio confirmado con actor
+Sistema; un fallo posterior no impide haber anotado los cambios anteriores. Los nombres
+humanos se obtienen de la cuenta vigente dentro de la transacción. No se anotan secretos.
+Cada contraseña incorrecta contada se anota como «Contraseña incorrecta (n de 3)» y la tercera
+como «Cuenta bloqueada tras 3 contraseñas incorrectas seguidas», en la categoría Sesión y a
+nombre de la cuenta; el desbloqueo, como «Desbloqueo de cuenta» del administrador. Los intentos
+sobre cuentas bloqueadas o correos inexistentes no se anotan, para que nadie pueda desplazar
+las entradas antiguas del límite de 1000 repitiendo intentos.
+
+`JsonLogRepository.append` mantiene leer-añadir-recortar-guardar bajo el cerrojo compartido
+por ruta. Exige la versión estricta, conserva como máximo 1000 entradas por fecha y usa
+el orden de inserción para los empates. `recent` devuelve primero la más reciente.
+No hay transacción conjunta entre el dato principal y el registro: es posible confirmar
+una acción y fallar su anotación. No se promete atomicidad entre ficheros ni entre procesos.
+
+`ActivityLog.recent(actor, limit)` exige `VIEW_ACTIVITY` de la cuenta vigente. Su tabla,
+filtro de categoría, contador de conectados y cinco entradas recientes del dashboard solo
+se construyen para Administración. Las consultas de históricos exigen `VIEW_HISTORY`,
+conservado en los tres roles por el caso de uso de Seguridad. Véase [sprint-4.md](sprint-4.md).
+El contador usa el indicador persistido de cada cuenta; el cierre de sesión y de ventana
+lo actualiza y añade su evento al registro.
+
+Los estilos compartidos de `Theme` apilan la estructura en móvil, envuelven menús/botones
+y limitan el desplazamiento horizontal a cada tabla. El contenido y los paneles usan
+`min-w-0`; los formularios y controles se ajustan a su contenedor. La ventana admite
+390 px de anchura mínima. La simulación comprueba el árbol de componentes y los permisos;
+la revisión visual sin navegador queda descrita con sus límites en la validación final.
+
+## Caja, inventario, recuento y antirrobo (versión final del 02/12/2026)
+
+```mermaid
+sequenceDiagram
+    participant Caja as CheckoutPage
+    participant Checkout as CheckoutController
+    participant Inv as InventoryController
+    participant Arco as AntiTheftController
+    participant Repo as Repositorios (inventario.json, ventas.json, alertas.json, actuadores.json)
+    participant Log as ActivityLog
+    participant Shell as AppShell (StockWatcher)
+    Caja->>Checkout: sell(actor, caja, productos, forma de pago)
+    Checkout->>Repo: products.modify_all: comprueba y descuenta el stock (una transacción)
+    Checkout->>Repo: sales.append(venta) · si falla, devuelve el stock
+    Checkout->>Log: «Venta … en Caja 1: N artículos, X €» (Ventas)
+    Checkout->>Inv: announce_sold_out(productos a cero)
+    Inv->>Log: «Sin stock: …» como Sistema (Inventario)
+    Shell-->>Caja: ui.notify «Sin stock: …» y contador del menú
+    Note over Arco: una etiqueta activa cruza el arco (simulada)
+    Arco->>Repo: alerts.add(posible_robo, producto, imagen de la entrada)
+    Arco->>Repo: actuators.modify(alarma del arco: encendida, automático)
+    Arco->>Inv: take(producto) · puede avisar «Sin stock»
+```
+
+`CheckoutController` valida caja, unidades (1–99) y productos y, dentro de la transacción de
+`ProductRepository.modify_all`, comprueba el permiso `vender` de la cuenta vigente y el stock de
+todo el ticket: o se vende entero o no cambia nada. Las etiquetas antirrobo se desactivan al cobrar,
+así que el arco solo reacciona a productos que no han pasado por caja. `AntiTheftController.detect`
+ignora los productos sin etiqueta, abre la alerta en la zona del arco con la imagen de su cámara si
+tiene menos de un minuto, enciende la alarma en automático y registra todo como «Sistema».
+`StoreSimulator.step(segundos)` genera ventas, robos y entregas con los mismos controladores, así
+que la simulación pasa por las mismas validaciones, permisos de sistema y registros que una caja real.
+
+`HeadcountFusion.count(zona, cámaras, ahora)` no lee ficheros: recibe las cámaras con su `vista` y sus
+`detecciones` y devuelve un `Headcount`. `FacilityController` y `SupervisionController` lo calculan para
+la zona principal al construir el estado, y `HeadcountPanel` lo muestra. El algoritmo está en
+[sprint-4.md](sprint-4.md#recuento-sin-contar-dos-veces-a-nadie).

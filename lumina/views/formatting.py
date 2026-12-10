@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from math import isfinite
 
-from ..models import Sensor, SensorState, SensorType
+from ..models import Sensor, SensorState, SensorType, StockLevel
 from .theme import ToneName
 
 
@@ -66,6 +66,11 @@ class Formatter:
         """Fecha y hora con segundos sobreimpresas en el vídeo de una cámara: ``04/11/2026 17:05:09``."""
         return moment.strftime('%d/%m/%Y %H:%M:%S')
 
+    @classmethod
+    def day_label(cls, day: date, today: date) -> str:
+        prefix = 'Hoy · ' if day == today else ('Ayer · ' if day == today - timedelta(days=1) else '')
+        return f'{prefix}{cls.short_date(day)}'
+
     @staticmethod
     def plural(count: int, singular: str, plural: str) -> str:
         return f'{count} {singular if count == 1 else plural}'
@@ -74,6 +79,21 @@ class Formatter:
     def people(cls, count: int) -> str:
         """Personas que ve YOLO: ``nadie a la vista``, ``1 persona``, ``3 personas``."""
         return 'nadie a la vista' if count <= 0 else cls.plural(count, 'persona', 'personas')
+
+    @staticmethod
+    def money(amount: float) -> str:
+        """Importe en euros: ``12,08 €``."""
+        return f'{amount:.2f}'.replace('.', ',') + ' €'
+
+    @classmethod
+    def units(cls, count: int) -> str:
+        return cls.plural(count, 'unidad', 'unidades')
+
+    @staticmethod
+    def stock_tone(level: StockLevel) -> ToneName:
+        if level is StockLevel.OUT:
+            return ToneName.DANGER
+        return ToneName.WARNING if level is StockLevel.LOW else ToneName.POSITIVE
 
     @staticmethod
     def capture_url(reference: str | None) -> str | None:

@@ -6,10 +6,10 @@ from collections.abc import Callable
 from datetime import date
 from functools import partial
 
-from ...models import ActuatorMode, ActuatorType, AlertStatus, ZoneActuator, ZoneAlert
+from ...models import ActuatorMode, ActuatorType, AlertStatus, AlertType, TheftVerdict, ZoneActuator, ZoneAlert
 from ..formatting import Formatter
-from ..theme import Theme
-from .base import Box, Picture, Text
+from ..theme import Theme, ToneName
+from .base import Box, Picture, StatusText, Text
 from .buttons import Button, ButtonVariant
 from .layout import AlertBanner, DefinitionRow, Panel
 
@@ -28,13 +28,18 @@ class OpenAlertsBanner:
 
 
 class AlertList(Panel):
-    """Detalle completo y acciones opcionales; sin acciones cuando solo se consulta."""
+    """Detalle completo y acciones opcionales; sin acciones cuando solo se consulta.
+
+    Un aviso de posible robo no se «marca resuelto»: se cierra con «Confirmar robo» o «Falsa alarma»
+    (``on_verdict``, revisión del 09/12/2026).
+    """
 
     def __init__(
         self,
         alerts: tuple[ZoneAlert, ...],
         today: date,
         on_status: Callable[[str, AlertStatus], object] | None = None,
+        on_verdict: Callable[[str, TheftVerdict], object] | None = None,
     ) -> None:
         super().__init__('Alertas')
         with self:
@@ -51,6 +56,16 @@ class AlertList(Panel):
                         classes=Theme.SMALL,
                     )
                     Text(alert.description, tag='p', classes=Theme.MUTED)
+                    if alert.verdict is not None:
+                        StatusText(
+                            f'Veredicto: {alert.verdict.label}', tag='p', classes=Theme.SMALL,
+                            tone=ToneName.DANGER if alert.verdict is TheftVerdict.CONFIRMED else ToneName.NORMAL,
+                        ).mark(f'verdict-{alert.id}')
+                    elif alert.is_open and alert.probable_false_alarm:
+                        StatusText(
+                            'Probable falsa alarma: ese producto se acaba de cobrar en caja.', tag='p',
+                            classes=Theme.SMALL, tone=ToneName.WARNING,
+                        ).mark(f'false-alarm-{alert.id}')
                     Text(f'Sensor: {alert.sensor_id or "Sin sensor"}', tag='p', classes=Theme.SMALL)
                     capture = Formatter.capture_url(alert.capture)
                     if capture is not None:  # la imagen en la que YOLO vio a la persona
@@ -69,11 +84,23 @@ class AlertList(Panel):
                             Button('En revisión', on_click=partial(on_status, alert.id, AlertStatus.IN_REVIEW)).mark(
                                 f'review-{alert.id}'
                             )
-                        Button(
-                            'Marcar resuelta',
-                            variant=ButtonVariant.PRIMARY,
-                            on_click=partial(on_status, alert.id, AlertStatus.RESOLVED),
-                        ).mark(f'resolve-{alert.id}')
+                        if alert.type is not AlertType.THEFT:
+                            Button(
+                                'Marcar resuelta',
+                                variant=ButtonVariant.PRIMARY,
+                                on_click=partial(on_status, alert.id, AlertStatus.RESOLVED),
+                            ).mark(f'resolve-{alert.id}')
+                        elif on_verdict is not None:
+                            Button(
+                                'Confirmar robo',
+                                variant=ButtonVariant.DANGER,
+                                on_click=partial(on_verdict, alert.id, TheftVerdict.CONFIRMED),
+                            ).mark(f'confirm-theft-{alert.id}')
+                            Button(
+                                'Falsa alarma',
+                                variant=ButtonVariant.PRIMARY,
+                                on_click=partial(on_verdict, alert.id, TheftVerdict.FALSE_ALARM),
+                            ).mark(f'false-alarm-button-{alert.id}')
 
 
 class EquipmentPanel(Panel):

@@ -16,14 +16,17 @@ from ..models import (
     Alert,
     AlertType,
     Camera,
+    LogCategory,
     SensorState,
     SensorStatus,
     SensorType,
     SystemConfig,
 )
 from ..repositories import DuplicateError, Repositories
+from .activity import ActivityLog
 from .analysis import FacilityAnalyzer
 from .clock import Clock
+from .readings import ReadingFilter
 from .security import IdGenerator
 
 
@@ -46,7 +49,15 @@ class RulesController:
 
     HYSTERESIS = 0.5
 
-    def __init__(self, repositories: Repositories, clock: Clock) -> None:
+    def __init__(
+        self,
+        repositories: Repositories,
+        clock: Clock,
+        activity: ActivityLog | None = None,
+        readings: ReadingFilter | None = None,
+    ) -> None:
+        self._activity = activity or ActivityLog(repositories.logs, clock, repositories.users)
+        self._readings = readings or ReadingFilter()
         self._repositories = repositories
         self._clock = clock
         self._lock = RLock()
@@ -56,7 +67,7 @@ class RulesController:
         with self._lock:
             config = self._repositories.config.modify(lambda current: current)
             now = self._clock.now()
-            health = FacilityAnalyzer.health(config, self._repositories.sensors.list_all(), now)
+            health = self._readings.health(config, self._repositories.sensors.list_all(), now)
             alerts: list[Alert] = []
             temperatures: dict[str, float] = {}
             motion_zones: set[str] = set()
@@ -97,7 +108,14 @@ class RulesController:
                         changed.append(updated)
                     return updated
 
+                before = len(changed)
                 self._repositories.actuators.modify(actuator.id, change)
+                if len(changed) > before:
+                    updated = changed[-1]
+                    state = 'encendido' if updated.is_on else 'apagado'
+                    self._activity.record(
+                        ActivityLog.SYSTEM_ACTOR, f'{updated.name}: {state}, modo automático', LogCategory.ACTUATOR,
+                    )
             return RulesResult(tuple(alerts), tuple(changed))
 
     @staticmethod
@@ -132,6 +150,9 @@ class RulesController:
             self._repositories.alerts.add(alert, check=check)
         except DuplicateError:
             return None
+        self._activity.record(
+            ActivityLog.SYSTEM_ACTOR, f'Creación de alerta {alert.id}: {alert.description}', LogCategory.ALERT,
+        )
         return alert
 
     def _automatic(

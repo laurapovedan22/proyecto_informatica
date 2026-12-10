@@ -18,6 +18,7 @@ import time
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
+from math import isfinite
 from pathlib import Path
 from typing import ClassVar, TypeAlias, TypeVar, cast
 
@@ -159,7 +160,10 @@ class Record:
         value = self._require(key)
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise self._error(key, 'debe ser numérico')
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError as error:
+            raise self._error(key, 'está fuera del rango numérico admitido') from error
 
     def optional_number(self, key: str) -> float | None:
         return self.number(key) if self.has(key) else None
@@ -218,10 +222,39 @@ class Record:
     def records(self, key: str) -> list[Record]:
         return Record.list_from(self._data, key, self._source)
 
+    def optional_record(self, key: str) -> Record | None:
+        """Objeto JSON anidado (``None`` si no está o es ``null``)."""
+        if not self.has(key):
+            return None
+        value = self._data[key]
+        if not isinstance(value, dict):
+            raise self._error(key, 'debe ser un objeto')
+        return Record(value, f'{self._source} › {key}')
+
+    def number_rows(self, key: str, length: int) -> list[tuple[float, ...]]:
+        """Lista de filas de ``length`` números finitos (``[[0.1, 0.2, 0.3, 0.4], …]``); vacía si no está."""
+        if not self.has(key):
+            return []
+        value = self._data[key]
+        if not isinstance(value, list):
+            raise self._error(key, 'debe ser una lista')
+        rows: list[tuple[float, ...]] = []
+        for row in value:
+            items = row if isinstance(row, list) else []
+            numbers = [item for item in items if isinstance(item, int | float) and not isinstance(item, bool)]
+            if len(numbers) != length or len(numbers) != len(items) or not all(isfinite(item) for item in numbers):
+                raise self._error(key, f'debe contener listas de {length} números')
+            rows.append(tuple(float(item) for item in numbers))
+        return rows
+
     def _require(self, key: str) -> JsonValue:
         if key not in self._data or self._data[key] is None:
             raise self._error(key, 'es obligatorio')
         return self._data[key]
+
+    def invalid(self, key: str, problem: str) -> DataFormatError:
+        """Error de formato del campo ``key`` (``problem`` completa la frase: «debe ser…»)."""
+        return self._error(key, problem)
 
     def _error(self, key: str, problem: str) -> DataFormatError:
         return DataFormatError(f'{self._source}: el campo «{key}» {problem}')

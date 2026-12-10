@@ -1,4 +1,4 @@
-"""Variables virtuales inmutables de cuentas, supervisión y análisis de imagen (Sprints 1 a 3)."""
+"""Variables virtuales inmutables de cuentas, supervisión, análisis de imagen, inventario y ventas."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from .entities import Actuator, Alert, Camera, Sensor, Zone
-from .enums import SensorStatus
+from .entities import Actuator, Alert, Camera, Gate, Product, Sale, Sensor, Zone
+from .enums import SensorStatus, StockLevel
 
 
 class SensorState(StrEnum):
@@ -21,11 +21,25 @@ class SensorState(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class CapacityStatus:
-    """Ocupación ya acotada por el controlador entre cero y la capacidad."""
+    """Ocupación ya acotada por el controlador entre cero y la capacidad.
+
+    ``sources`` son los sensores con lectura válida que la componen y ``plausible`` dice si su suma puede
+    ser real (no es negativa ni, en el parking, mayor que las plazas). Si no hay ninguno o la suma es
+    imposible, la ocupación no se conoce: se muestra «Sin datos», nunca 0. ``discarded`` cuenta las lecturas
+    no válidas aisladas (ruido) que se han descartado manteniendo la última válida.
+    """
 
     occupied: int
     capacity: int
     updated_at: datetime | None
+    sources: int = 1
+    discarded: int = 0
+    plausible: bool = True
+
+    @property
+    def known(self) -> bool:
+        """``True`` si al menos un sensor da una lectura válida y la suma es posible."""
+        return self.sources > 0 and self.plausible
 
     @property
     def available(self) -> int:
@@ -49,11 +63,16 @@ class ClimateStatus:
 
 @dataclass(frozen=True, slots=True)
 class SensorHealth:
-    """Sensor, zona y estado efectivo calculado por el controlador."""
+    """Sensor, zona y estado efectivo calculado por el controlador.
+
+    Si ``discarded`` no es ``None``, el sensor acaba de mandar esa lectura no válida (ruido), que se ha
+    descartado: ``sensor`` es entonces su última lectura válida (ver :mod:`lumina.controllers.readings`).
+    """
 
     sensor: Sensor
     zone: Zone
     state: SensorState
+    discarded: Sensor | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +123,27 @@ class VisionStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class Headcount:
+    """Personas distintas que ven a la vez las cámaras de una zona según YOLO.
+
+    ``detections`` suma las personas de cada cámara; ``people`` las cuenta una sola vez aunque las vean
+    dos cámaras (``duplicates``). ``cameras`` son las cámaras que entran en el recuento y ``missing``
+    las de la zona que ahora no tienen imagen analizada.
+    """
+
+    zone: Zone
+    people: int
+    detections: int
+    cameras: tuple[str, ...]
+    analyzed_at: datetime | None
+    missing: tuple[str, ...] = ()
+
+    @property
+    def duplicates(self) -> int:
+        return self.detections - self.people
+
+
+@dataclass(frozen=True, slots=True)
 class FacilityStatus:
     """Datos del establecimiento comunes a todos los dashboards."""
 
@@ -112,6 +152,8 @@ class FacilityStatus:
     parking: CapacityStatus
     sensors: tuple[SensorHealth, ...]
     last_reading_at: datetime | None
+    headcount: Headcount | None = None
+    """Recuento de YOLO en la zona principal (``None`` si ninguna cámara de la zona tiene vista)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +182,40 @@ class SupervisionSnapshot:
     zones: tuple[ZoneMotion, ...]
     sensors: tuple[SensorHealth, ...]
     last_reading_at: datetime | None
+    headcount: Headcount | None = None
+    gates: tuple[GateStatus, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class GateStatus:
+    """Arco antirrobo con su zona, su alarma y su último aviso de posible robo."""
+
+    gate: Gate
+    zone: Zone
+    alarm: Actuator | None
+    last_alert: Alert | None
+
+
+@dataclass(frozen=True, slots=True)
+class SalesSummary:
+    """Ventas de un día: tickets, unidades, importe y productos más vendidos (nombre y unidades)."""
+
+    sales: int
+    units: int
+    revenue: float
+    top: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class InventorySnapshot:
+    """Pantalla de inventario: productos, ventas del día y últimas ventas."""
+
+    products: tuple[Product, ...]
+    today: SalesSummary
+    recent: tuple[Sale, ...]
+
+    def with_level(self, level: StockLevel) -> tuple[Product, ...]:
+        return tuple(product for product in self.products if product.level is level)
 
 
 @dataclass(frozen=True, slots=True)

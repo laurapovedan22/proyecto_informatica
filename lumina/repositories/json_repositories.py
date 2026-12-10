@@ -7,8 +7,9 @@ contrato de datos compartido con la parte IoT; ver el README para el formato com
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from math import isfinite
 from typing import ClassVar, Generic, TypeVar
 
@@ -19,14 +20,23 @@ from ..models import (
     Alert,
     AlertStatus,
     AlertType,
+    Area,
     Camera,
+    Gate,
+    LogCategory,
+    LogEntry,
     Metric,
+    PaymentMethod,
+    Product,
     Reading,
     Role,
+    Sale,
+    SaleLine,
     Sensor,
     SensorStatus,
     SensorType,
     SystemConfig,
+    TheftVerdict,
     User,
     Zone,
 )
@@ -36,8 +46,12 @@ from .interfaces import (
     CameraRepository,
     ConfigRepository,
     DuplicateError,
+    GateRepository,
     Identifiable,
+    LogRepository,
+    ProductRepository,
     ReadingRepository,
+    SaleRepository,
     SensorRepository,
     UserRepository,
 )
@@ -45,6 +59,8 @@ from .json_store import DataFormatError, JsonFile, JsonObject, Record, timestamp
 
 ItemT = TypeVar('ItemT')
 EntityT = TypeVar('EntityT', bound=Identifiable)
+
+log = logging.getLogger(__name__)
 
 
 class JsonCollection(ABC, Generic[ItemT]):
@@ -54,6 +70,11 @@ class JsonCollection(ABC, Generic[ItemT]):
 
     def __init__(self, file: JsonFile) -> None:
         self._file = file
+        self._listeners: list[Callable[[], object]] = []
+
+    def subscribe(self, listener: Callable[[], object]) -> None:
+        """Ver :meth:`lumina.repositories.interfaces.Repository.subscribe`."""
+        self._listeners.append(listener)
 
     def _load(self, *, strict: bool = False) -> list[ItemT]:
         """Elementos del fichero; ``strict`` (al ir a escribir) exige la versión actual y válida."""
@@ -64,6 +85,11 @@ class JsonCollection(ABC, Generic[ItemT]):
         document = dict(self._file.read(strict=True))  # conserva el resto de claves del fichero
         document[self.KEY] = [self._encode(item) for item in items]
         self._file.write(document)
+        for listener in tuple(self._listeners):
+            try:
+                listener()
+            except Exception:  # el cambio ya está guardado: un aviso fallido no lo invalida
+                log.exception('No se ha podido avisar del cambio en %s', self._file.name)
 
     @abstractmethod
     def _decode(self, record: Record) -> ItemT:
@@ -208,10 +234,33 @@ class JsonCameraRepository(JsonEntityCollection[Camera], CameraRepository):
             people=record.optional_integer('personas'),
             analyzed_at=record.optional_timestamp('analizada_en'),
             capture=record.optional_text('captura'),
+            view=self._view(record),
+            sightings=tuple(
+                self._area(record, 'detecciones', *row, empty=True) for row in record.number_rows('detecciones', 4)
+            ),
+            image_analysis=record.flag('analisis_imagen', True),
         )
 
+    @classmethod
+    def _view(cls, record: Record) -> Area | None:
+        view = record.optional_record('vista')
+        if view is None:
+            return None
+        corners = (view.number('izquierda'), view.number('arriba'), view.number('derecha'), view.number('abajo'))
+        return cls._area(record, 'vista', *corners)
+
+    @staticmethod
+    def _area(
+        record: Record, key: str, left: float, top: float, right: float, bottom: float, *, empty: bool = False,
+    ) -> Area:
+        """Rectángulo de 0 a 1; ``empty`` admite recuadros sin anchura o altura (una detección degenerada)."""
+        ordered = (left <= right and top <= bottom) if empty else (left < right and top < bottom)
+        if not (ordered and left >= 0 and right <= 1 and top >= 0 and bottom <= 1):
+            raise record.invalid(key, 'debe ser un rectángulo con coordenadas entre 0 y 1')
+        return Area(left, top, right, bottom)
+
     def _encode(self, item: Camera) -> JsonObject:
-        return {
+        document: JsonObject = {
             'id': item.id,
             'nombre': item.name,
             'zona': item.zone_id,
@@ -221,6 +270,19 @@ class JsonCameraRepository(JsonEntityCollection[Camera], CameraRepository):
             'analizada_en': timestamp_to_json(item.analyzed_at),
             'captura': item.capture,
         }
+        if item.view is not None:
+            view = item.view
+            document['vista'] = {
+                'izquierda': view.left, 'arriba': view.top, 'derecha': view.right, 'abajo': view.bottom,
+            }
+        if not item.image_analysis:  # solo se escribe la excepción: por defecto, YOLO analiza la cámara
+            document['analisis_imagen'] = False
+        if item.sightings:
+            document['detecciones'] = [
+                [round(area.left, 4), round(area.top, 4), round(area.right, 4), round(area.bottom, 4)]
+                for area in item.sightings
+            ]
+        return document
 
 
 class JsonActuatorRepository(JsonEntityCollection[Actuator], ActuatorRepository):
@@ -268,9 +330,19 @@ class JsonAlertRepository(JsonEntityCollection[Alert], AlertRepository):
             handled_by=record.optional_text('atendida_por'),
             updated_at=record.optional_timestamp('actualizada_en'),
             capture=record.optional_text('captura'),
+            product_id=record.optional_text('producto'),
+            sale_id=record.optional_text('venta'),
+            verdict=record.optional_choice('veredicto', TheftVerdict),
         )
 
     def _encode(self, item: Alert) -> JsonObject:
+        theft: JsonObject = {  # solo en los avisos de posible robo: el resto de alertas no cambia
+            key: value for key, value in (
+                ('producto', item.product_id),
+                ('venta', item.sale_id),
+                ('veredicto', item.verdict.value if item.verdict is not None else None),
+            ) if value is not None
+        }
         return {
             'id': item.id,
             'tipo': item.type.value,
@@ -282,6 +354,7 @@ class JsonAlertRepository(JsonEntityCollection[Alert], AlertRepository):
             'atendida_por': item.handled_by,
             'actualizada_en': timestamp_to_json(item.updated_at),
             'captura': item.capture,
+            **theft,
         }
 
 
@@ -296,6 +369,22 @@ class JsonReadingRepository(JsonCollection[Reading], ReadingRepository):
     def add(self, reading: Reading) -> None:
         with self._file.lock:
             self._store([*self._load(strict=True), reading])
+
+    def record(self, readings: Sequence[Reading], *, keep: int | None = None) -> None:
+        with self._file.lock:
+            items = self._load(strict=True)
+            positions = {(item.metric, item.timestamp): index for index, item in enumerate(items)}
+            for reading in readings:
+                index = positions.get((reading.metric, reading.timestamp))
+                if index is None:
+                    positions[(reading.metric, reading.timestamp)] = len(items)
+                    items.append(reading)
+                else:
+                    items[index] = reading
+            if keep is not None and len(items) > keep:
+                newest = set(sorted(range(len(items)), key=lambda index: items[index].timestamp)[len(items) - keep:])
+                items = [item for index, item in enumerate(items) if index in newest]
+            self._store(items)
 
     def _decode(self, record: Record) -> Reading:
         return Reading(
@@ -377,3 +466,166 @@ class JsonConfigRepository(ConfigRepository):
                 ],
             })
             self._file.write(document)
+
+
+class JsonLogRepository(JsonCollection[LogEntry], LogRepository):
+    """``registros.json`` › ``registros``. Conserva como máximo ``max_entries`` entradas."""
+
+    KEY = 'registros'
+
+    def __init__(self, file: JsonFile, max_entries: int = 1000) -> None:
+        super().__init__(file)
+        self._max_entries = min(max(max_entries, 1), 1000)
+
+    def list_all(self) -> list[LogEntry]:
+        return self._load()
+
+    def append(self, entry: LogEntry) -> None:
+        with self._file.lock:
+            entries = [*self._load(strict=True), entry]
+            if len(entries) > self._max_entries:
+                entries = sorted(entries, key=lambda item: item.timestamp)[-self._max_entries:]
+            self._store(entries)
+
+    def _decode(self, record: Record) -> LogEntry:
+        return LogEntry(
+            timestamp=record.timestamp('fecha_hora'),
+            actor=record.text('usuario'),
+            action=record.text('accion'),
+            category=record.choice('categoria', LogCategory),
+        )
+
+    def _encode(self, item: LogEntry) -> JsonObject:
+        return {
+            'fecha_hora': timestamp_to_json(item.timestamp),
+            'usuario': item.actor,
+            'accion': item.action,
+            'categoria': item.category.value,
+        }
+
+
+class JsonProductRepository(JsonEntityCollection[Product], ProductRepository):
+    """``inventario.json`` › ``productos``."""
+
+    KEY = 'productos'
+
+    def modify_all(self, change: Callable[[list[Product]], list[Product] | None]) -> list[Product]:
+        with self._file.lock:
+            items = self._load(strict=True)
+            updated = change(list(items))
+            if updated is None or updated == items:
+                return items
+            ids = [item.id for item in updated]
+            if len(set(ids)) != len(ids):
+                raise DuplicateError(f'Hay productos repetidos en {self._file.name}')
+            self._store(updated)
+            return updated
+
+    def _decode(self, record: Record) -> Product:
+        price = record.number('precio')
+        stock, minimum = record.integer('stock'), record.optional_integer('stock_minimo') or 0
+        if not isfinite(price) or price < 0:
+            raise record.invalid('precio', 'debe ser un número mayor o igual que cero')
+        if stock < 0 or minimum < 0:
+            raise record.invalid('stock', 'y «stock_minimo» no pueden ser negativos')
+        return Product(
+            id=record.text('id'),
+            name=record.text('nombre'),
+            category=record.text('categoria'),
+            price=price,
+            stock=stock,
+            min_stock=minimum,
+            tagged=record.flag('antirrobo', default=False),
+            updated_at=record.optional_timestamp('actualizado_en'),
+        )
+
+    def _encode(self, item: Product) -> JsonObject:
+        return {
+            'id': item.id,
+            'nombre': item.name,
+            'categoria': item.category,
+            'precio': item.price,
+            'stock': item.stock,
+            'stock_minimo': item.min_stock,
+            'antirrobo': item.tagged,
+            'actualizado_en': timestamp_to_json(item.updated_at),
+        }
+
+
+class JsonGateRepository(JsonCollection[Gate], GateRepository):
+    """``inventario.json`` › ``arcos``."""
+
+    KEY = 'arcos'
+
+    def list_all(self) -> list[Gate]:
+        return self._load()
+
+    def _decode(self, record: Record) -> Gate:
+        return Gate(
+            id=record.text('id'),
+            name=record.text('nombre'),
+            zone_id=record.text('zona'),
+            camera_id=record.optional_text('camara'),
+            alarm_id=record.optional_text('alarma'),
+        )
+
+    def _encode(self, item: Gate) -> JsonObject:
+        return {
+            'id': item.id,
+            'nombre': item.name,
+            'zona': item.zone_id,
+            'camara': item.camera_id,
+            'alarma': item.alarm_id,
+        }
+
+
+class JsonSaleRepository(JsonCollection[Sale], SaleRepository):
+    """``ventas.json`` › ``ventas``. Conserva como máximo ``max_entries`` ventas (las más recientes)."""
+
+    KEY = 'ventas'
+
+    def __init__(self, file: JsonFile, max_entries: int = 1000) -> None:
+        super().__init__(file)
+        self._max_entries = min(max(max_entries, 1), 1000)
+
+    def list_all(self) -> list[Sale]:
+        return self._load()
+
+    def append(self, sale: Sale) -> None:
+        with self._file.lock:
+            sales = [*self._load(strict=True), sale]
+            if len(sales) > self._max_entries:
+                sales = sorted(sales, key=lambda item: item.created_at)[-self._max_entries:]
+            self._store(sales)
+
+    def _decode(self, record: Record) -> Sale:
+        lines: list[SaleLine] = []
+        for line in record.records('lineas'):
+            quantity, price = line.integer('cantidad'), line.number('precio')
+            if quantity <= 0 or not isfinite(price) or price < 0:
+                raise line.invalid('cantidad', 'debe ser positiva y el precio mayor o igual que cero')
+            lines.append(SaleLine(line.text('producto'), line.text('nombre'), quantity, price))
+        if not lines:
+            raise record.invalid('lineas', 'debe tener al menos una línea')
+        return Sale(
+            id=record.text('id'),
+            created_at=record.timestamp('fecha_hora'),
+            till=record.text('caja'),
+            cashier=record.text('cajero'),
+            lines=tuple(lines),
+            payment=record.choice('pago', PaymentMethod),
+        )
+
+    def _encode(self, item: Sale) -> JsonObject:
+        return {
+            'id': item.id,
+            'fecha_hora': timestamp_to_json(item.created_at),
+            'caja': item.till,
+            'cajero': item.cashier,
+            'lineas': [
+                {'producto': line.product_id, 'nombre': line.name, 'cantidad': line.quantity, 'precio': line.price}
+                for line in item.lines
+            ],
+            'total': item.total,
+            'pago': item.payment.value,
+        }

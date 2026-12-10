@@ -39,9 +39,10 @@
             "movimiento_zona_restringida",
             "persona_zona_restringida",
             "temperatura_critica",
-            "fallo_sensor"
+            "fallo_sensor",
+            "posible_robo"
           ],
-          "description": "Situación que la generó. persona_zona_restringida: YOLO vio a una persona en la imagen de una cámara de una zona restringida."
+          "description": "Situación que la generó. persona_zona_restringida: YOLO vio a una persona en la imagen de una cámara de una zona restringida. posible_robo: un producto con la etiqueta antirrobo activa (sin cobrar) ha cruzado un arco antirrobo; «sensor» es el arco."
         },
         "zona": {
           "type": "string",
@@ -74,7 +75,7 @@
             "string",
             "null"
           ],
-          "description": "Identificador del sensor o de la cámara que la detectó."
+          "description": "Identificador del sensor, la cámara o el arco antirrobo que la detectó."
         },
         "atendida_por": {
           "type": [
@@ -98,6 +99,30 @@
           ],
           "pattern": "^capturas/[A-Za-z0-9_-]+\\.jpg$",
           "description": "Imagen en la que YOLO vio a la persona, relativa a la carpeta de datos (capturas/….jpg)."
+        },
+        "producto": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Solo en posible_robo: identificador del producto de inventario.json que hizo saltar el arco (revisión del 09/12/2026)."
+        },
+        "venta": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Solo en posible_robo: venta de ventas.json en la que se cobró ese producto poco antes. Si existe, el aviso es probablemente una falsa alarma (etiqueta sin desactivar)."
+        },
+        "veredicto": {
+          "enum": [
+            "robo_confirmado",
+            "falsa_alarma",
+            null
+          ],
+          "description": "Solo en posible_robo resueltas: robo_confirmado (el producto sale del stock al confirmarlo) o falsa_alarma (el stock no cambia)."
         }
       }
     }

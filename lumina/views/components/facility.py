@@ -6,7 +6,7 @@ from datetime import date
 
 from ...models import CapacityStatus, FacilityStatus, SensorHealth, SensorState, ZoneMotion
 from ..formatting import Formatter
-from ..theme import Theme
+from ..theme import Theme, ToneName
 from .base import StatusText, Text
 from .data import DataTable, ProgressMeter
 from .layout import DefinitionRow, MetricCard, MetricGrid, Note, Panel, TwoColumns
@@ -29,16 +29,18 @@ class FacilityMetrics(MetricGrid):
                 Formatter.measurement(climate.humidity, '%'),
                 f'{climate.zone.name} · {Formatter.moment(climate.humidity_at, today)}',
             )
+            store, parking = status.store, status.parking
             MetricCard(
                 'Aforo tienda',
-                f'{status.store.occupied} / {status.store.capacity} personas',
-                f'Última lectura: {Formatter.moment(status.store.updated_at, today)}',
+                f'{store.occupied} / {store.capacity} personas' if store.known else 'Sin datos',
+                f'Última lectura: {Formatter.moment(store.updated_at, today)}' if store.known
+                else 'Ningún contador da una lectura válida',
             )
             MetricCard(
                 'Parking',
-                f'{status.parking.available} plazas libres',
-                f'{status.parking.occupied} de {status.parking.capacity} ocupadas · '
-                f'{Formatter.moment(status.parking.updated_at, today)}',
+                f'{parking.available} plazas libres' if parking.known else 'Sin datos',
+                f'{parking.occupied} de {parking.capacity} ocupadas · {Formatter.moment(parking.updated_at, today)}'
+                if parking.known else 'Ningún contador da una lectura válida',
             )
 
 
@@ -65,11 +67,18 @@ class OccupancyPanels(TwoColumns):
 
     @staticmethod
     def _panel(title: str, capacity: CapacityStatus, headline: str, detail: str, footnote: str) -> None:
+        """Sin ninguna lectura válida se dice que no hay datos: nunca se muestra una ocupación de 0 inventada."""
         with Panel(title):
-            Text(headline, tag='strong', classes=Theme.OCCUPANCY_VALUE)
-            Text(detail, classes=Theme.MUTED)
-            ProgressMeter(capacity.occupied, capacity.capacity, label=title)
-            Text(footnote, classes=f'{Theme.SMALL} {Theme.MUTED}')
+            Text(headline if capacity.known else 'Sin datos', tag='strong', classes=Theme.OCCUPANCY_VALUE)
+            Text(detail if capacity.known else 'Ningún contador da una lectura válida', classes=Theme.MUTED)
+            if capacity.known:
+                ProgressMeter(capacity.occupied, capacity.capacity, label=title)
+                Text(footnote, classes=f'{Theme.SMALL} {Theme.MUTED}')
+            if capacity.discarded:
+                StatusText(
+                    'Lectura no válida descartada: se mantiene la última válida del contador.',
+                    tone=ToneName.WARNING, tag='p', classes=Theme.SMALL,
+                )
 
 
 class SensorSummary(Panel):
@@ -103,7 +112,13 @@ class SensorTable(Panel):
                 row.text(item.zone.name)
                 row.text(Formatter.sensor_value(item.sensor))
                 with row.cell():
-                    StatusText(item.state.value, tone=Formatter.sensor_tone(item.state))
+                    if item.discarded is None:
+                        StatusText(item.state.value, tone=Formatter.sensor_tone(item.state))
+                    else:  # ruido: se ve la última lectura válida y se dice qué se ha descartado
+                        StatusText(
+                            f'{item.state.value} · descartada: {Formatter.sensor_value(item.discarded)}',
+                            tone=ToneName.WARNING,
+                        )
                 row.text(Formatter.moment(item.sensor.updated_at, today))
 
 

@@ -2,7 +2,7 @@
 
 Uso, desde la carpeta del proyecto y con las dependencias de ``requirements-dev.txt``::
 
-    python scripts/empaquetar.py               # macOS: «dist/Lumina Sprint 3.app» · Windows: carpeta en dist/
+    python scripts/empaquetar.py               # macOS: «dist/Lumina Sprint 4.app» · Windows: carpeta en dist/
     python scripts/empaquetar.py --un-fichero  # Windows/Linux: un único ejecutable (arranca más despacio)
 
 PyInstaller crea el ejecutable del sistema y la arquitectura en los que se ejecuta: para
@@ -38,7 +38,7 @@ from lumina import __version__
 from lumina.settings import APP_EDITION
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-BUNDLE_IDENTIFIER = 'es.lumina.sprint3'
+BUNDLE_IDENTIFIER = 'es.lumina.sprint4'
 
 
 class AppIcon:
@@ -72,12 +72,14 @@ class AppIcon:
 class Packager:
     """Prepara los recursos, llama a PyInstaller y deja el resultado en ``dist/``."""
 
-    DEVELOPMENT_ONLY = ('mypy', 'PIL', 'pytest', '_pytest')
-    """Paquetes que PyInstaller arrastraría sin hacer falta: pydantic trae mypy por su plugin y
-    NiceGUI usa Pillow solo si está instalado (aquí lo está para crear el icono)."""
-    WITHOUT_VISION = ('ultralytics', 'torch', 'torchvision', 'cv2')
-    """El análisis de imagen con YOLO no viaja en el ejecutable: PyTorch lo haría pesar cerca de 1 GB.
-    El ejecutable funciona igual y en Supervisión indica que el análisis no está disponible."""
+    DEVELOPMENT_ONLY = ('mypy', 'pytest', '_pytest')
+    """Paquetes que PyInstaller arrastraría sin hacer falta: pydantic trae mypy por su plugin."""
+    WITHOUT_PYTORCH = ('ultralytics', 'torch', 'torchvision', 'matplotlib', 'pandas', 'polars', 'scipy')
+    """ultralytics y PyTorch no viajan en el ejecutable: lo harían pesar cerca de 1 GB. El análisis de
+    imagen usa allí el mismo YOLO26n exportado a ONNX (``assets/modelos/``) con OpenCV, que sí viaja,
+    igual que Pillow (imágenes marcadas) y NumPy."""
+    VISION = ('cv2', 'numpy', 'PIL')
+    """Lo que necesita el análisis de imagen del ejecutable (lo instala ``requirements.txt``)."""
 
     def __init__(self, project: Path, work: Path, *, onefile: bool, clean: bool) -> None:
         self._project = project
@@ -89,6 +91,10 @@ class Packager:
         self._dist = project / 'dist'
 
     def build(self) -> int:
+        missing = [module for module in self.VISION if importlib.util.find_spec(module) is None]
+        if missing:
+            print(f'Aviso: falta {", ".join(missing)}; el ejecutable no tendrá análisis de imagen '
+                  '(pip install -r requirements.txt).', file=sys.stderr)
         icon = AppIcon(self._project / 'assets' / 'logo-icono.png').save(self._work / 'icono-app.png')
         sample_data = self._stage_sample_data()
         command = self.command(icon, sample_data)
@@ -117,7 +123,7 @@ class Packager:
             *self._data(self._project / 'assets', 'assets'),
             *self._data(sample_data, 'data'),
         ]
-        for module in (*self.DEVELOPMENT_ONLY, *self.WITHOUT_VISION):
+        for module in (*self.DEVELOPMENT_ONLY, *self.WITHOUT_PYTORCH):
             command += ['--exclude-module', module]
         if self._onefile:
             command.append('--onefile')

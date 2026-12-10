@@ -1,0 +1,110 @@
+{
+  "ventas": [
+    {
+      "id": "vta-0001",
+      "fecha_hora": "2026-10-14T09:12:00",
+      "caja": "Caja 1",
+      "cajero": "Lucía Pérez",
+      "lineas": [
+        {
+          "producto": "prd-leche",
+          "nombre": "Leche entera 1 L",
+          "cantidad": 2,
+          "precio": 0.95
+        },
+        {
+          "producto": "prd-pan",
+          "nombre": "Barra de pan",
+          "cantidad": 1,
+          "precio": 0.6
+        },
+        {
+          "producto": "prd-huevos",
+          "nombre": "Huevos camperos (12 uds.)",
+          "cantidad": 1,
+          "precio": 2.85
+        }
+      ],
+      "total": 5.35,
+      "pago": "tarjeta"
+    },
+    {
+      "id": "vta-0002",
+      "fecha_hora": "2026-10-14T10:47:00",
+      "caja": "Caja 2",
+      "cajero": "Simulador de cajas",
+      "lineas": [
+        {
+          "producto": "prd-cafe",
+          "nombre": "Café molido natural 250 g",
+          "cantidad": 1,
+          "precio": 3.4
+        },
+        {
+          "producto": "prd-agua",
+          "nombre": "Agua mineral 1,5 L",
+          "cantidad": 6,
+          "precio": 0.45
+        }
+      ],
+      "total": 6.1,
+      "pago": "efectivo"
+    },
+    {
+      "id": "vta-0003",
+      "fecha_hora": "2026-10-14T12:05:00",
+      "caja": "Caja 1",
+      "cajero": "Lucía Pérez",
+      "lineas": [
+        {
+          "producto": "prd-aceite",
+          "nombre": "Aceite de oliva virgen extra 1 L",
+          "cantidad": 1,
+          "precio": 8.95
+        },
+        {
+          "producto": "prd-tomate",
+          "nombre": "Tomate triturado 400 g",
+          "cantidad": 2,
+          "precio": 0.89
+        },
+        {
+          "producto": "prd-arroz",
+          "nombre": "Arroz redondo 1 kg",
+          "cantidad": 1,
+          "precio": 1.35
+        }
+      ],
+      "total": 12.08,
+      "pago": "tarjeta"
+    },
+    {
+      "id": "vta-0004",
+      "fecha_hora": "2026-10-14T13:58:00",
+      "caja": "Caja 3",
+      "cajero": "Simulador de cajas",
+      "lineas": [
+        {
+          "producto": "prd-vino",
+          "nombre": "Vino tinto crianza 75 cl",
+          "cantidad": 1,
+          "precio": 6.5
+        },
+        {
+          "producto": "prd-queso",
+          "nombre": "Queso curado 250 g",
+          "cantidad": 1,
+          "precio": 4.25
+        },
+        {
+          "producto": "prd-pan",
+          "nombre": "Barra de pan",
+          "cantidad": 2,
+          "precio": 0.6
+        }
+      ],
+      "total": 11.95,
+      "pago": "tarjeta"
+    }
+  ]
+}

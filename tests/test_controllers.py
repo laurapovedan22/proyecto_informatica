@@ -327,7 +327,7 @@ def test_account_counts(services: Services, repositories: Repositories, admin: U
     services.users.set_active('usr-marta', False, admin)
     lock(repositories, 'usr-carlos')
     counts = services.users.counts()
-    assert (counts.total, counts.connected, counts.pending, counts.inactive, counts.locked) == (6, 1, 1, 1, 1)
+    assert (counts.total, counts.connected, counts.pending, counts.inactive, counts.locked) == (7, 1, 1, 1, 1)
 
 
 # --- Superadministrador: los administradores no se modifican entre sí --------------------------
@@ -342,9 +342,9 @@ def test_superadmin_signs_in_with_every_permission(services: Services) -> None:
     user = services.auth.login('elena.navarro@lumina.es', 'superadmin123')
     assert user.role is Role.SUPERADMIN and all(user.can(permission) for permission in Permission)
     assert Role.ADMIN.permissions == frozenset(Permission) - {Permission.MANAGE_ADMINS}
-    assert Role.SUPERADMIN.assignable_roles == (Role.MANAGER, Role.SECURITY, Role.ADMIN)
-    assert Role.ADMIN.assignable_roles == (Role.MANAGER, Role.SECURITY)
-    assert Role.SECURITY.assignable_roles == () == Role.MANAGER.assignable_roles
+    assert Role.SUPERADMIN.assignable_roles == (Role.CASHIER, Role.MANAGER, Role.SECURITY, Role.ADMIN)
+    assert Role.ADMIN.assignable_roles == (Role.CASHIER, Role.MANAGER, Role.SECURITY)
+    assert Role.SECURITY.assignable_roles == () == Role.MANAGER.assignable_roles == Role.CASHIER.assignable_roles
 
 
 def test_admins_cannot_modify_other_admins(services: Services, repositories: Repositories, admin: User) -> None:

@@ -9,12 +9,12 @@ controladores ni las vistas.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar
 
-from ..models import Actuator, Alert, Camera, Reading, Sensor, SystemConfig, User
+from ..models import Actuator, Alert, Camera, Gate, LogEntry, Product, Reading, Sale, Sensor, SystemConfig, User
 
 
 class Identifiable(Protocol):
@@ -53,6 +53,16 @@ class Repository(ABC, Generic[EntityT]):
     @abstractmethod
     def delete(self, entity_id: str) -> None:
         """Elimina la entidad (no hace nada si no existe)."""
+
+    @abstractmethod
+    def subscribe(self, listener: Callable[[], object]) -> None:
+        """Llama a ``listener`` (sin argumentos) cada vez que esta colección guarda cambios.
+
+        Se llama desde el hilo que guarda, justo después de escribir; si ``listener`` falla, el error
+        se registra y la escritura sigue siendo válida. Así las pantallas abiertas se enteran al momento
+        de una alerta nueva (revisión del 09/12/2026). Los cambios que haga otro proceso no se avisan:
+        las pantallas los siguen viendo al releer los datos.
+        """
 
     def get(self, entity_id: str) -> EntityT | None:
         return next((entity for entity in self.list_all() if entity.id == entity_id), None)
@@ -98,13 +108,20 @@ class AlertRepository(Repository[Alert], ABC):
 
 
 class ReadingRepository(ABC):
-    """Histórico de lecturas para estadísticas (se consultará en el Sprint 4)."""
+    """Histórico de lecturas para estadísticas por variable y periodo."""
 
     @abstractmethod
     def list_all(self) -> list[Reading]: ...
 
     @abstractmethod
     def add(self, reading: Reading) -> None: ...
+
+    @abstractmethod
+    def record(self, readings: Sequence[Reading], *, keep: int | None = None) -> None:
+        """Guarda ``readings`` sustituyendo las de la misma variable e instante, en una sola escritura.
+
+        Con ``keep`` se conservan como mucho esas lecturas: se descartan las más antiguas.
+        """
 
 
 class ConfigRepository(ABC):
@@ -119,6 +136,61 @@ class ConfigRepository(ABC):
     @abstractmethod
     def modify(self, change: Callable[[SystemConfig], SystemConfig]) -> SystemConfig:
         """Lee estrictamente, modifica y guarda el documento en una única transacción."""
+
+
+class LogRepository(ABC):
+    """Registro de actividad (solo se añaden entradas)."""
+
+    @abstractmethod
+    def list_all(self) -> list[LogEntry]: ...
+
+    @abstractmethod
+    def append(self, entry: LogEntry) -> None: ...
+
+    def recent(self, limit: int | None = None) -> list[LogEntry]:
+        """Entradas de la más reciente a la más antigua (a igual hora, primero la última añadida)."""
+        ordered = sorted(enumerate(self.list_all()), key=lambda pair: (pair[1].timestamp, pair[0]), reverse=True)
+        entries = [entry for _, entry in ordered]
+        return entries if limit is None else entries[:limit]
+
+
+class ProductRepository(Repository[Product], ABC):
+    """Productos del inventario."""
+
+    @abstractmethod
+    def modify_all(self, change: Callable[[list[Product]], list[Product] | None]) -> list[Product]:
+        """Cambia varios productos en una sola transacción (una venta con varias líneas).
+
+        ``change`` recibe la versión actual de todos los productos y devuelve la lista que se guarda, o
+        ``None`` para no escribir nada; si lanza una excepción, tampoco se escribe. Devuelve la lista
+        guardada (o la actual, si no ha cambiado).
+        """
+
+
+class GateRepository(ABC):
+    """Arcos antirrobo de la salida (solo se configuran en el JSON)."""
+
+    @abstractmethod
+    def list_all(self) -> list[Gate]: ...
+
+    def get(self, gate_id: str) -> Gate | None:
+        return next((gate for gate in self.list_all() if gate.id == gate_id), None)
+
+
+class SaleRepository(ABC):
+    """Ventas de las cajas (solo se añaden; se conservan las más recientes)."""
+
+    @abstractmethod
+    def list_all(self) -> list[Sale]: ...
+
+    @abstractmethod
+    def append(self, sale: Sale) -> None: ...
+
+    def recent(self, limit: int | None = None) -> list[Sale]:
+        """Ventas de la más reciente a la más antigua."""
+        ordered = sorted(enumerate(self.list_all()), key=lambda pair: (pair[1].created_at, pair[0]), reverse=True)
+        sales = [sale for _, sale in ordered]
+        return sales if limit is None else sales[:limit]
 
 
 class CaptureRepository(ABC):

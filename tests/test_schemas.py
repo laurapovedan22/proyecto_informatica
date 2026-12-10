@@ -51,7 +51,9 @@ def documented_fields(schema: Any, path: str = '') -> Iterator[tuple[str, Any]]:
 def test_every_data_file_has_its_schema() -> None:
     schemas = sorted(path.name.replace('.schema.json', '.json') for path in SCHEMAS_DIR.glob('*.schema.json'))
     assert schemas == DATA_FILES
-    assert {'usuarios.json', 'sensores.json', 'actuadores.json', 'alertas.json', 'historicos.json'} <= set(DATA_FILES)
+    assert {
+        'usuarios.json', 'sensores.json', 'actuadores.json', 'alertas.json', 'historicos.json', 'registros.json',
+    } <= set(DATA_FILES)
 
 
 @pytest.mark.parametrize('name', DATA_FILES)
@@ -90,6 +92,10 @@ def first(document: Any, key: str) -> dict[str, Any]:
         ('sensores.json', lambda doc: first(doc, 'camaras').update(personas=-1)),
         ('sensores.json', lambda doc: first(doc, 'camaras').update(personas=True)),
         ('historicos.json', lambda doc: first(doc, 'lecturas').update(fecha_hora='14/10/2026 9:00')),
+        ('registros.json', lambda doc: first(doc, 'registros').update(categoria='control')),
+        ('registros.json', lambda doc: first(doc, 'registros').pop('usuario')),
+        ('registros.json', lambda doc: first(doc, 'registros').update(accion='')),
+        ('registros.json', lambda doc: first(doc, 'registros').update(fecha_hora='ayer')),
         ('configuracion.json', lambda doc: doc.update(aforo_maximo=-1)),
         ('configuracion.json', lambda doc: doc.update(zona_pricipal='tienda')),  # errata: campo desconocido
     ],
@@ -123,6 +129,7 @@ def test_what_the_application_writes_follows_the_schemas(services: Services, adm
         with pytest.raises(AuthenticationError):
             services.auth.login('pedro@lumina.es', 'incorrecta')
     assert errors('usuarios.json', load(data_dir / 'usuarios.json')) == []
+    assert errors('registros.json', load(data_dir / 'registros.json')) == []
 
 
 def test_every_repository_writes_what_its_schema_describes(repositories: Repositories, data_dir: Path) -> None:
@@ -137,5 +144,6 @@ def test_every_repository_writes_what_its_schema_describes(repositories: Reposit
         repositories.alerts.update(alert)
     repositories.readings.add(repositories.readings.list_all()[0])
     repositories.config.save(repositories.config.load())
+    repositories.logs.append(repositories.logs.list_all()[0])
     for name in DATA_FILES:
         assert errors(name, load(data_dir / name)) == [], name

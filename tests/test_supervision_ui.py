@@ -6,7 +6,7 @@ import asyncio
 import random
 import re
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -37,6 +37,7 @@ async def enter(user: User, role: str) -> None:
         'admin': ('ana.lopez@lumina.es', 'admin123'),
         'seguridad': ('carlos.ruiz@lumina.es', 'seguridad123'),
         'gerente': ('marta.garcia@lumina.es', 'gerente123'),
+        'cajero': ('lucia.perez@lumina.es', 'cajero123'),
     }[role]
     await user.open('/login')
     user.find(marker='login-email').type(email)
@@ -62,7 +63,7 @@ async def test_all_dashboards_show_occupancy_climate_units_and_reading_times(use
         'Disponible en este panel',
     ):
         await user.should_see(text)
-    assert DashboardPage.CURRENT_SPRINT == 3
+    assert DashboardPage.CURRENT_SPRINT == 4
     assert not any(
         button.props.get('href') == Route.DASHBOARD for button in user.find(Button).elements if button.text == 'Abrir'
     )
@@ -238,7 +239,7 @@ async def test_refreshes_update_camera_captions_without_restarting_the_video(
         await user.open('/supervision')
         await user.should_see('Almacén · Movimiento detectado')
         videos = {element.id for element in user.find(ui.video).elements}
-        assert len(videos) == 2
+        assert len(videos) == 5  # almacén, parking y las tres interiores de la tienda
         Repositories.from_json_dir(data_dir).sensors.modify(
             'mov-almacen', lambda sensor: replace(sensor, value=0, updated_at=datetime(2026, 10, 14, 14, 31)),
         )
@@ -260,23 +261,23 @@ async def test_the_camera_clock_ticks_every_second(monkeypatch: pytest.MonkeyPat
 
 
 async def test_the_live_simulation_refreshes_the_screens_by_itself(
-    monkeypatch: pytest.MonkeyPatch, data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch, data_dir: Path, clock: FixedClock,
 ) -> None:
     """Sin simulador externo, la propia aplicación genera lecturas nuevas: los datos nunca se quedan fijos."""
     monkeypatch.setenv('LUMINA_REFRESH_SECONDS', '0.1')
     monkeypatch.setenv('LUMINA_SIMULATION', 'true')
+    clock.advance(timedelta(minutes=5))  # el reloj de los tests marca las 14:35; los datos de ejemplo, las 14:30
     async with user_simulation(main_file=MAIN_FILE) as user:
         await enter(user, 'gerente')
-        await user.should_see('Última lectura: Hoy ·', retries=LOGIN_RETRIES)  # las de ejemplo son del 14/10/2026
+        await user.should_see('Última lectura: Hoy · 14:35', retries=LOGIN_RETRIES)
         repositories = Repositories.from_json_dir(data_dir)
         for _ in range(LOGIN_RETRIES):  # cada ciclo actualiza los sensores uno a uno
-            if all(item.updated_at is not None and item.updated_at.date() == date.today()
-                   for item in repositories.sensors.list_all()):
+            if all(item.updated_at == clock.now() for item in repositories.sensors.list_all()):
                 break
             await asyncio.sleep(0.1)
         else:
             pytest.fail('La simulación en vivo no ha renovado todas las lecturas.')
-        await user.should_not_see('14/10/2026 14:30', retries=LOGIN_RETRIES)
+        assert any(item.timestamp == datetime(2026, 10, 14, 14) for item in repositories.readings.list_all())
 
 
 @pytest.mark.parametrize('route', ['/dashboard', '/supervision'])
@@ -397,7 +398,9 @@ async def test_nonfinite_readings_never_break_dashboard_or_supervision(
     for sensor in repositories.sensors.list_all():
         repositories.sensors.modify(sensor.id, lambda current: replace(current, value=value))
     await enter(user, 'seguridad')
-    await user.should_see('0 / 150 personas')
+    await user.should_see('Ningún contador da una lectura válida')  # revisión del 09/12/2026: nunca un 0 inventado
+    await user.should_not_see('0 / 150 personas')
+    await user.should_not_see('0 plazas ocupadas')
     await user.should_see('Sin datos · °C')
     await user.should_see('9 sensores')
     await user.open('/supervision')

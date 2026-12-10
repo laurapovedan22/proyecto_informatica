@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:lumina:esquema:ventas",
+  "title": "ventas.json",
+  "description": "Ventas cobradas en las cajas, por una cuenta con permiso de vender o por el simulador de cajas (ampliación del 02/12/2026). Se conservan las 1000 más recientes.",
+  "type": "object",
+  "required": [
+    "ventas"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "ventas": {
+      "type": "array",
+      "maxItems": 1000,
+      "description": "Ventas, de la más antigua a la más reciente.",
+      "items": {
+        "$ref": "#/$defs/venta"
+      }
+    }
+  },
+  "$defs": {
+    "venta": {
+      "type": "object",
+      "description": "Ticket cobrado.",
+      "required": [
+        "id",
+        "fecha_hora",
+        "caja",
+        "cajero",
+        "lineas",
+        "pago"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identificador único de la venta (p. ej. «vta-0001»)."
+        },
+        "fecha_hora": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?$",
+          "description": "Momento del cobro. ISO 8601 en hora local."
+        },
+        "caja": {
+          "enum": [
+            "Caja 1",
+            "Caja 2",
+            "Caja 3"
+          ],
+          "description": "Caja en la que se cobró."
+        },
+        "cajero": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Quien cobró: el nombre de la cuenta o «Simulador de cajas»."
+        },
+        "lineas": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Productos del ticket.",
+          "items": {
+            "$ref": "#/$defs/linea"
+          }
+        },
+        "total": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Importe total en euros (suma de cantidad × precio de cada línea)."
+        },
+        "pago": {
+          "enum": [
+            "tarjeta",
+            "efectivo"
+          ],
+          "description": "Forma de pago."
+        }
+      }
+    },
+    "linea": {
+      "type": "object",
+      "description": "Línea del ticket.",
+      "required": [
+        "producto",
+        "nombre",
+        "cantidad",
+        "precio"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "producto": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identificador del producto en inventario.json."
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Nombre del producto en el momento de la venta."
+        },
+        "cantidad": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99,
+          "description": "Unidades vendidas."
+        },
+        "precio": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Precio por unidad en el momento de la venta, en euros."
+        }
+      }
+    }
+  }
+}

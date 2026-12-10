@@ -1,14 +1,15 @@
-"""Supervisión de cámaras, zonas y lecturas de sensores (H2.1 y H2.4), con el análisis de imagen de YOLO."""
+"""Supervisión de cámaras, zonas y lecturas de sensores (H2.1 y H2.4), con YOLO, recuento de personas y antirrobo."""
 
 from __future__ import annotations
 
 from nicegui import ui
 
-from ...models import AlertStatus, Permission, VisionState
-from ..components import Box, PageHeader, Text
+from ...models import AlertStatus, Permission, TheftVerdict, VisionState
+from ..components import Box, PageHeader, Text, TwoColumns
 from ..components.camera import CameraGrid
 from ..components.facility import MotionTable, SensorTable
 from ..components.incidents import AlertList, EquipmentPanel
+from ..components.store import GatePanel, HeadcountPanel
 from ..formatting import Formatter
 from ..routes import Route
 from ..theme import Theme
@@ -32,6 +33,7 @@ class SupervisionPage(ProtectedPage):
         self._camera_area = Box('w-full')
         self._cameras: CameraGrid | None = None
         self._snapshot = self.live(self.services.supervision.snapshot, self._refresh)
+        self._context.follow_alerts(self._snapshot.poll)  # una alerta nueva se ve al instante
         self._content()
         self._show_cameras()
         if self.settings.refresh_seconds > 0:
@@ -67,7 +69,9 @@ class SupervisionPage(ProtectedPage):
             return 'Análisis de imagen con YOLO: preparando el modelo…'
         return (
             f'Análisis de imagen con {status.detail} cada {Formatter.number(self.settings.refresh_seconds)} s: '
-            'una persona en una zona restringida enciende el LED y la alarma y abre una alerta con su imagen.'
+            'una persona en una zona restringida enciende el LED y la alarma y abre una alerta con su imagen. '
+            'Las cámaras de la tienda se solapan y el recuento cuenta una sola vez a quien ven dos a la vez. '
+            'El parking no se analiza: solo se ve su vídeo.'
         )
 
     def _tick(self) -> None:
@@ -81,7 +85,13 @@ class SupervisionPage(ProtectedPage):
         if snapshot is None:
             return
         today = self.services.clock.today()
-        AlertList(snapshot.alerts, today, self._set_alert if self.user.can(Permission.MANAGE_ALERTS) else None)
+        with TwoColumns():
+            if snapshot.headcount is not None:
+                HeadcountPanel(snapshot.headcount, today)
+            GatePanel(snapshot.gates, today, self._simulate_theft if self.user.can(Permission.MANAGE_ALERTS) else None)
+        manages = self.user.can(Permission.MANAGE_ALERTS)
+        AlertList(snapshot.alerts, today, self._set_alert if manages else None,
+                  self._settle_theft if manages else None)
         EquipmentPanel(
             snapshot.actuators,
             on_switch=self._set_actuator if self.user.can(Permission.CONTROL_ACTUATORS) else None,
@@ -95,6 +105,24 @@ class SupervisionPage(ProtectedPage):
                     success='Estado de la alerta actualizado.'):
             self._snapshot.reload()
             self.shell.refresh_alerts()
+
+    def _settle_theft(self, alert_id: str, verdict: TheftVerdict) -> None:
+        """Cierra un aviso de posible robo; solo un robo confirmado saca el producto del stock."""
+        success = ('Robo confirmado: el producto sale del stock.' if verdict is TheftVerdict.CONFIRMED
+                   else 'Falsa alarma: el stock no cambia.')
+        if self.act(lambda actor: self.services.antitheft.settle(alert_id, verdict, actor), success=success):
+            self._snapshot.reload()
+            self.shell.refresh_alerts()
+            self.shell.refresh_stock()
+
+    def _simulate_theft(self, gate_id: str, paid: bool) -> None:
+        """Prueba del arco: un producto con etiqueta sale sin pagar o pagado con la etiqueta activa."""
+        success = ('Falsa alarma simulada: el producto se ha cobrado y su etiqueta seguía activa.' if paid
+                   else 'Robo simulado: el arco ha detectado una etiqueta activa.')
+        if self.act(lambda actor: self.services.antitheft.simulate(actor, gate_id, paid=paid), success=success):
+            self._snapshot.reload()
+            self.shell.refresh_alerts()
+            self.shell.refresh_stock()
 
     def _set_actuator(self, actuator_id: str, on: bool) -> None:
         if self.act(lambda actor: self.services.supervision.set_actuator(actuator_id, on, actor),

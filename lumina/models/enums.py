@@ -22,6 +22,12 @@ class Permission(StrEnum):
     """Gestionar las cuentas de administración: perfil, datos, activación y desbloqueo."""
     VIEW_ACTIVITY = 'ver_registros'
     CONFIGURE_SYSTEM = 'configurar_sistema'
+    VIEW_INVENTORY = 'ver_inventario'
+    """Consultar el inventario, las ventas y los avisos de productos sin stock."""
+    MANAGE_INVENTORY = 'gestionar_inventario'
+    """Reponer productos."""
+    SELL = 'vender'
+    """Cobrar en una caja."""
 
 
 class Role(StrEnum):
@@ -31,6 +37,8 @@ class Role(StrEnum):
     ADMIN = 'admin'
     SECURITY = 'seguridad'
     MANAGER = 'gerente'
+    CASHIER = 'cajero'
+    """Cobra en las cajas y consulta el inventario (ampliación del 02/12/2026)."""
 
     @property
     def label(self) -> str:
@@ -63,7 +71,9 @@ class Role(StrEnum):
     @property
     def assignable_roles(self) -> tuple[Role, ...]:
         """Perfiles que puede asignar, de menos a más permisos (el orden de los desplegables)."""
-        return tuple(role for role in (Role.MANAGER, Role.SECURITY, Role.ADMIN) if self.can_manage(role))
+        return tuple(
+            role for role in (Role.CASHIER, Role.MANAGER, Role.SECURITY, Role.ADMIN) if self.can_manage(role)
+        )
 
 
 _ROLE_LABELS: dict[Role, str] = {
@@ -71,6 +81,7 @@ _ROLE_LABELS: dict[Role, str] = {
     Role.ADMIN: 'Administrador',
     Role.SECURITY: 'Personal de seguridad',
     Role.MANAGER: 'Gerente',
+    Role.CASHIER: 'Cajero',
 }
 
 _ROLE_SHORT_LABELS: dict[Role, str] = {
@@ -78,12 +89,17 @@ _ROLE_SHORT_LABELS: dict[Role, str] = {
     Role.ADMIN: 'Administración',
     Role.SECURITY: 'Seguridad',
     Role.MANAGER: 'Gerente',
+    Role.CASHIER: 'Caja',
 }
 
-# El gerente solo consulta; seguridad supervisa y actúa; el administrador lo puede todo salvo
-# gestionar a otros administradores, que es lo único que añade el superadministrador.
+# El gerente solo consulta; seguridad supervisa y actúa; el cajero cobra y consulta el inventario; el
+# administrador lo puede todo salvo gestionar a otros administradores, que es lo único que añade el
+# superadministrador.
 _ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
-    Role.MANAGER: frozenset({Permission.VIEW_FACILITY, Permission.VIEW_HISTORY}),
+    Role.MANAGER: frozenset({Permission.VIEW_FACILITY, Permission.VIEW_HISTORY, Permission.VIEW_INVENTORY}),
+    Role.CASHIER: frozenset({
+        Permission.VIEW_FACILITY, Permission.VIEW_HISTORY, Permission.VIEW_INVENTORY, Permission.SELL,
+    }),
     Role.SECURITY: frozenset({
         Permission.VIEW_FACILITY,
         Permission.VIEW_HISTORY,
@@ -187,6 +203,8 @@ class AlertType(StrEnum):
     """YOLO ha visto a una persona en la imagen de una cámara de una zona restringida."""
     CRITICAL_TEMPERATURE = 'temperatura_critica'
     SENSOR_FAILURE = 'fallo_sensor'
+    THEFT = 'posible_robo'
+    """Un producto con la etiqueta antirrobo activa (sin cobrar) ha cruzado el arco de la salida."""
 
     @property
     def label(self) -> str:
@@ -198,6 +216,7 @@ _ALERT_TYPE_LABELS: dict[AlertType, str] = {
     AlertType.PERSON_IN_RESTRICTED_ZONE: 'Persona en zona restringida',
     AlertType.CRITICAL_TEMPERATURE: 'Temperatura crítica',
     AlertType.SENSOR_FAILURE: 'Fallo de sensor',
+    AlertType.THEFT: 'Posible robo',
 }
 
 
@@ -221,6 +240,25 @@ _ALERT_STATUS_LABELS: dict[AlertStatus, str] = {
     AlertStatus.PENDING: 'Activa',
     AlertStatus.IN_REVIEW: 'En revisión',
     AlertStatus.RESOLVED: 'Resuelta',
+}
+
+
+class TheftVerdict(StrEnum):
+    """Cómo cierra seguridad un aviso de posible robo (revisión del 09/12/2026)."""
+
+    CONFIRMED = 'robo_confirmado'
+    """Se lo han llevado sin pagar: el producto sale del stock."""
+    FALSE_ALARM = 'falsa_alarma'
+    """Estaba cobrado (etiqueta sin desactivar) o el arco se equivocó: el stock no cambia."""
+
+    @property
+    def label(self) -> str:
+        return _THEFT_VERDICT_LABELS[self]
+
+
+_THEFT_VERDICT_LABELS: dict[TheftVerdict, str] = {
+    TheftVerdict.CONFIRMED: 'Robo confirmado',
+    TheftVerdict.FALSE_ALARM: 'Falsa alarma',
 }
 
 
@@ -254,3 +292,52 @@ _METRIC_UNITS: dict[Metric, str] = {
     Metric.TEMPERATURE: '°C',
     Metric.HUMIDITY: '%',
 }
+
+
+class LogCategory(StrEnum):
+    """Categoría de una entrada del registro de actividad."""
+
+    SESSION = 'sesion'
+    ACTUATOR = 'actuador'
+    ALERT = 'alerta'
+    USERS = 'usuarios'
+    CONFIGURATION = 'configuracion'
+    SYSTEM = 'sistema'
+    INVENTORY = 'inventario'
+    SALES = 'ventas'
+
+    @property
+    def label(self) -> str:
+        return {
+            LogCategory.SESSION: 'Sesión',
+            LogCategory.ACTUATOR: 'Actuador',
+            LogCategory.ALERT: 'Alerta',
+            LogCategory.USERS: 'Usuarios',
+            LogCategory.CONFIGURATION: 'Configuración',
+            LogCategory.SYSTEM: 'Sistema',
+            LogCategory.INVENTORY: 'Inventario',
+            LogCategory.SALES: 'Ventas',
+        }[self]
+
+
+class PaymentMethod(StrEnum):
+    """Forma de pago de una venta."""
+
+    CARD = 'tarjeta'
+    CASH = 'efectivo'
+
+    @property
+    def label(self) -> str:
+        return {PaymentMethod.CARD: 'Tarjeta', PaymentMethod.CASH: 'Efectivo'}[self]
+
+
+class StockLevel(StrEnum):
+    """Estado del stock de un producto respecto a su mínimo."""
+
+    AVAILABLE = 'disponible'
+    LOW = 'bajo'
+    OUT = 'agotado'
+
+    @property
+    def label(self) -> str:
+        return {StockLevel.AVAILABLE: 'Disponible', StockLevel.LOW: 'Stock bajo', StockLevel.OUT: 'Sin stock'}[self]

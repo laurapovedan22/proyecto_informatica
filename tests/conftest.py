@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from lumina.controllers import FixedClock, PasswordHasher, Services
+from lumina.controllers import FixedClock, PasswordHasher, Services, SystemClock
 from lumina.models import User
 from lumina.repositories import Repositories
 
@@ -26,7 +26,7 @@ def data_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def lumina_environment(monkeypatch: pytest.MonkeyPatch, data_dir: Path, tmp_path: Path) -> None:
+def lumina_environment(monkeypatch: pytest.MonkeyPatch, data_dir: Path, tmp_path: Path, clock: FixedClock) -> None:
     """Configuración que lee ``main.py`` cuando lo ejecuta el fixture ``user`` de NiceGUI.
 
     Se usa la configuración por defecto (ventana de escritorio); la clave y la carpeta de las
@@ -40,6 +40,7 @@ def lumina_environment(monkeypatch: pytest.MonkeyPatch, data_dir: Path, tmp_path
     monkeypatch.setenv('LUMINA_OPEN_BROWSER', 'false')
     monkeypatch.setenv('LUMINA_STORAGE_SECRET', 'secreto-de-pruebas')
     monkeypatch.setenv('NICEGUI_STORAGE_PATH', str(tmp_path / 'sesiones'))
+    monkeypatch.setattr(SystemClock, 'now', lambda self: clock.now())
 
 
 @pytest.fixture

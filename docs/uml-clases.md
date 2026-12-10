@@ -1,9 +1,11 @@
 # Diagrama de clases UML de Lumina (H1.1 · tarea 1.1.1)
 
-Los diagramas describen las clases existentes en `lumina/` en esta entrega del Sprint 3,
+Los diagramas describen las clases existentes en `lumina/` en esta entrega del Sprint 4,
 incluidas las protecciones del Sprint 1. El apartado d) amplía los tres diagramas originales
 con la supervisión y las herramientas del Sprint 2; el apartado e) añade configuración,
-reglas, alertas y equipos del Sprint 3, y el f), el análisis de imagen con YOLO (18/11/2026).
+reglas, alertas y equipos del Sprint 3; el apartado f) añade el análisis de imagen con YOLO del Sprint 3
+(18/11/2026), el g), históricos y actividad del Sprint 4 y el h), la caja, el inventario, el recuento
+de personas y el antirrobo de la versión final (02/12/2026).
 No representa funciones futuras.
 La arquitectura por capas está en [arquitectura.md](arquitectura.md) y el contrato de los ficheros
 en [esquemas-json.md](esquemas-json.md).
@@ -40,7 +42,7 @@ jerarquía superadministrador > administrador > seguridad y gerencia: solo se ge
 y se asignan perfiles, de rango inferior; por eso los administradores no se modifican entre sí y
 solo `SUPERADMIN` (con `MANAGE_ADMINS`) gestiona administradores. Sensores y cámaras se consultan en el Sprint 2;
 actuadores y alertas tienen lógica y pantallas en el Sprint 3. Los históricos conservan
-su contrato de H1.1, sin consultas nuevas hasta el Sprint 4.
+su contrato de H1.1 y se consultan con las clases del apartado f).
 Las variables calculadas de supervisión se detallan en el apartado d).
 
 ```mermaid
@@ -322,6 +324,7 @@ classDiagram
         <<abstract>>
         +list_all() list~Reading~
         +add(reading: Reading) None
+        +record(readings: Sequence, keep: int) None
     }
     class ConfigRepository {
         <<abstract>>
@@ -389,6 +392,7 @@ classDiagram
         +str KEY
         +list_all() list~Reading~
         +add(reading: Reading) None
+        +record(readings: Sequence, keep: int) None
     }
     class JsonConfigRepository {
         +__init__(file: JsonFile) None
@@ -402,6 +406,7 @@ classDiagram
         +str ACTUATORS
         +str ALERTS
         +str HISTORY
+        +str ACTIVITY
         +str CONFIGURATION
     }
     class Repositories {
@@ -411,6 +416,7 @@ classDiagram
         +ActuatorRepository actuators
         +AlertRepository alerts
         +ReadingRepository readings
+        +LogRepository logs
         +ConfigRepository config
         +CaptureRepository captures
         +from_json_dir(data_dir: Path) Repositories
@@ -458,7 +464,7 @@ classDiagram
     }
     class AuthController {
         +int MAX_FAILED_ATTEMPTS
-        +__init__(users: UserRepository, hasher: PasswordHasher, clock: Clock) None
+        +__init__(users: UserRepository, hasher: PasswordHasher, clock: Clock, activity: ActivityLog) None
         +login(email: str, password: str) User
         +logout(user_id: str) None
         +close_sessions() None
@@ -470,7 +476,7 @@ classDiagram
         +str temporary_password
     }
     class UserController {
-        +__init__(users: UserRepository, hasher: PasswordHasher, clock: Clock) None
+        +__init__(users: UserRepository, hasher: PasswordHasher, clock: Clock, activity: ActivityLog) None
         +list_users() list~User~
         +counts(viewer: User) UserCounts
         +get(user_id: str) User
@@ -491,7 +497,9 @@ classDiagram
         +ConfigurationController configuration
         +RulesController rules
         +LiveSimulator simulation
-        +create(repositories: Repositories, clock: Clock, hasher: PasswordHasher) Services
+        +HistoryRecorder recorder
+        +VisionController vision
+        +create(repositories: Repositories, clock: Clock, hasher: PasswordHasher, detector: PersonDetector, frames: FrameReader) Services
     }
     ABC <|-- Repository
     ABC <|-- ReadingRepository
@@ -952,6 +960,7 @@ classDiagram
         +run() None
         -_evaluate_rules() None
         -_stop_rules() None
+        -_live_cycle() None
     }
     class BackgroundCycle {
         +bool started
@@ -1190,7 +1199,7 @@ classDiagram
         +status() FacilityStatus
     }
     class SupervisionController {
-        +__init__(repositories: Repositories, clock: Clock, rules: RulesController) None
+        +__init__(repositories: Repositories, clock: Clock, rules: RulesController, activity: ActivityLog) None
         +snapshot() SupervisionSnapshot
     }
     class SupervisionPage {
@@ -1341,7 +1350,7 @@ classDiagram
         +frozenset restricted_zone_ids
     }
     class ConfigurationController {
-        +__init__(repositories: Repositories, rules: RulesController) None
+        +__init__(repositories: Repositories, rules: RulesController, activity: ActivityLog) None
         +current() SystemConfig
         +update(changes: ConfigurationChanges, actor: User) SystemConfig
     }
@@ -1351,7 +1360,7 @@ classDiagram
     }
     class RulesController {
         +float HYSTERESIS
-        +__init__(repositories: Repositories, clock: Clock) None
+        +__init__(repositories: Repositories, clock: Clock, activity: ActivityLog) None
         +evaluate() RulesResult
     }
     class SupervisionController {
@@ -1442,7 +1451,7 @@ estricta y cerrojo por ruta. `JsonFile` comparte ese cerrojo con otras instancia
 proceso. `SensorSimulator.scenario(name)` añade los cinco escenarios del guion del Sprint 3.
 `AppShell.refresh_alerts()` permite actualizar el contador tras una acción incluso sin
 refresco periódico. `Theme.BADGE` estiliza dicho contador. No se añade ninguna clase de
-actividad ni procesamiento de históricos.
+actividad ni procesamiento de históricos en el Sprint 3; se incorporan en el apartado f).
 
 `LuminaApp._evaluate_rules` y `_stop_rules` son asíncronos: ejecutan las reglas en un hilo
 y esperan el ciclo en curso al cerrar, sin bloquear el bucle de eventos. `ProtectedPage.act_async`
@@ -1454,7 +1463,7 @@ para evitar que un refresco o el final de un guardado borren cambios pendientes.
 `AlertWatcher.initial` admite `None` si la lectura inicial falló; la primera lectura válida
 establece su referencia sin avisos de alertas anteriores, y permite recuperar el contador.
 
-## f) Ampliación del 18/11/2026: análisis de imagen con YOLO
+## f) Ampliación del Sprint 3 (18/11/2026): análisis de imagen con YOLO
 
 Fuentes: [vision.py](../lumina/controllers/vision.py), [yolo.py](../lumina/controllers/yolo.py),
 [captures.py](../lumina/repositories/captures.py), [rules.py](../lumina/controllers/rules.py),
@@ -1567,3 +1576,474 @@ y la carpeta `descargas/`. `RulesController` añade una regla: una cámara cuyo 
 `CameraGrid.shows` compara solo `Camera.signal`, de modo que un análisis nuevo actualiza los
 rótulos sin reiniciar el vídeo. `scripts/analizar_imagen.py` usa `VisionController.analyze` con
 una imagen concreta.
+
+## g) Sprint 4: históricos, actividad y entrega final
+
+Fuentes: [history.py del modelo](../lumina/models/history.py),
+[HistoryController](../lumina/controllers/history.py), [ActivityLog](../lumina/controllers/activity.py),
+[LogRepository](../lumina/repositories/interfaces.py),
+[JsonLogRepository](../lumina/repositories/json_repositories.py),
+[HistoryPage](../lumina/views/pages/history.py), [ActivityLogPage](../lumina/views/pages/activity.py),
+[BarChart](../lumina/views/components/data.py) y [ActivityTable](../lumina/views/components/activity.py).
+
+```mermaid
+classDiagram
+    class HistorySeries {
+        +Metric metric
+        +date day
+        +tuple readings
+        +int omitted
+        +Reading peak
+        +tuple peak_hours
+        +float scale_max
+        +latest(count: int) tuple
+    }
+    class HistorySnapshot {
+        +tuple days
+        +HistorySeries series
+        +tuple crowd
+    }
+    class LogEntry {
+        +datetime timestamp
+        +str actor
+        +str action
+        +LogCategory category
+    }
+    class LogCategory {
+        <<enumeration>>
+        SESSION
+        ACTUATOR
+        ALERT
+        USERS
+        CONFIGURATION
+        SYSTEM
+        +str label
+    }
+    class LogRepository {
+        <<abstract>>
+        +list_all() list
+        +append(entry: LogEntry) None
+        +recent(limit: int) list
+    }
+    class JsonLogRepository {
+        +str KEY
+        +__init__(file: JsonFile, max_entries: int) None
+        +list_all() list
+        +append(entry: LogEntry) None
+    }
+    class HistoryController {
+        +__init__(repositories: Repositories, clock: Clock) None
+        +snapshot(metric: Metric, day: date, actor: User) HistorySnapshot
+        +series(metric: Metric, day: date, actor: User) HistorySeries
+    }
+    class HistoryRecorder {
+        +timedelta SAMPLE_EVERY
+        +int MAX_READINGS
+        +__init__(repositories: Repositories, clock: Clock) None
+        +sample() tuple~Reading~
+    }
+    class ActivityLog {
+        +str SYSTEM_ACTOR
+        +__init__(logs: LogRepository, clock: Clock, users: UserRepository) None
+        +record(actor: str, action: str, category: LogCategory) LogEntry
+        +recent(actor: User, limit: int) list
+    }
+    class HistoryPage {
+        +Route route
+        +str title
+        +Permission permission
+        +int LATEST_READINGS
+        +render() None
+    }
+    class ActivityLogPage {
+        +Route route
+        +str title
+        +Permission permission
+        +render() None
+    }
+    class BarDatum {
+        +str label
+        +float value
+        +str display
+    }
+    class BarChart {
+        +__init__(data: Sequence, scale_max: float, description: str) None
+    }
+    class ActivityTable {
+        +__init__(entries: Sequence, today: date) None
+    }
+    ABC <|-- LogRepository
+    LogRepository <|-- JsonLogRepository
+    JsonCollection <|-- JsonLogRepository
+    Repositories o-- LogRepository : logs
+    Repositories ..> JsonLogRepository : crea
+    LogEntry --> LogCategory
+    HistorySeries o-- Reading : readings
+    HistorySnapshot *-- HistorySeries : series y crowd
+    Services o-- HistoryController : history
+    Services o-- HistoryRecorder : recorder
+    HistoryRecorder o-- Repositories
+    HistoryRecorder o-- Clock
+    HistoryRecorder ..> FacilityAnalyzer
+    HistoryRecorder ..> Reading : record de la hora en curso
+    Services o-- ActivityLog : activity
+    HistoryController o-- Repositories
+    HistoryController o-- Clock
+    HistoryController ..> HistorySnapshot
+    ActivityLog o-- LogRepository
+    ActivityLog o-- UserRepository : autorización vigente
+    ActivityLog o-- Clock
+    ActivityLog ..> LogEntry
+    AuthController o-- ActivityLog
+    UserController o-- ActivityLog
+    SupervisionController o-- ActivityLog
+    ConfigurationController o-- ActivityLog
+    RulesController o-- ActivityLog
+    ProtectedPage <|-- HistoryPage
+    ProtectedPage <|-- ActivityLogPage
+    HistoryPage *-- LiveData : snapshot
+    HistoryPage ..> HistoryController
+    HistoryPage ..> BarChart
+    HistoryPage ..> DataTable
+    ActivityLogPage *-- LiveData : entries
+    ActivityLogPage ..> ActivityLog
+    ActivityLogPage ..> ActivityTable
+    Box <|-- BarChart
+    BarChart ..> BarDatum
+    DataTable <|-- ActivityTable
+    DashboardPage ..> ActivityLog
+    DashboardPage ..> ActivityTable
+    note for HistoryController "Autorización VIEW_HISTORY: los tres roles.
+Una lectura del JSON por instantánea; valores finitos."
+    note for ActivityLog "record aísla fallos tras confirmar.
+recent exige VIEW_ACTIVITY: solo Administración."
+    note for JsonLogRepository "Cerrojo por ruta, lectura estricta y retención máxima de 1000."
+```
+
+`HistorySeries`, `HistorySnapshot`, `LogEntry` y `BarDatum` son dataclasses inmutables.
+`HistorySeries.peak` puede ser `None`. `ActivityLog.recent` y `LogRepository.recent` admiten
+`limit=None`. `RulesController.activity` es opcional en su constructor; si no se inyecta,
+crea un `ActivityLog` con los repositorios y el reloj recibidos. `Services.create` comparte
+una instancia en los cinco controladores que registran operaciones. Las alertas que abre la regla
+de las cámaras (YOLO, apartado f) pasan por el mismo `RulesController._create_alert` y quedan
+anotadas como «Sistema» en la categoría Alertas, igual que las de los sensores.
+
+`Route` incorpora HISTORY (`/historicos`) y ACTIVITY (`/registros`); `Navigation` filtra
+sus enlaces por permiso. `DashboardPage.CURRENT_SPRINT` vale 4 y todas las `RoleFeature`
+tienen ruta. `Theme` añade clases de gráfica y selectores, adapta paneles/tablas y
+`LuminaApp.WINDOW_MIN_SIZE` pasa a `(390, 520)`. Las páginas conservan la selección durante
+refrescos, revalidan con `actor()` los eventos y usan `self.live(...)` para las consultas.
+
+## h) Versión final (02/12/2026): caja, inventario, recuento de personas y antirrobo
+
+Fuentes: [entities.py](../lumina/models/entities.py), [status.py](../lumina/models/status.py),
+[inventory.py](../lumina/controllers/inventory.py), [antitheft.py](../lumina/controllers/antitheft.py),
+[store_simulation.py](../lumina/controllers/store_simulation.py), [headcount.py](../lumina/controllers/headcount.py),
+[yolo.py](../lumina/controllers/yolo.py), [interfaces.py](../lumina/repositories/interfaces.py),
+[pages/checkout.py](../lumina/views/pages/checkout.py), [pages/inventory.py](../lumina/views/pages/inventory.py)
+y [components/store.py](../lumina/views/components/store.py). `Role` gana `CASHIER`, `Permission` gana
+`SELL`, `VIEW_INVENTORY` y `MANAGE_INVENTORY`, `AlertType` gana `THEFT` y `LogCategory` gana
+`INVENTORY` y `SALES`. `Camera` gana `view: Area` y `sightings: tuple`, y `Services` los controladores
+`inventory`, `checkout`, `antitheft` y `store`.
+
+```mermaid
+classDiagram
+    class Area {
+        +float left
+        +float top
+        +float right
+        +float bottom
+        +float width
+        +float height
+        +float size
+        +bool is_empty
+        +intersection(other: Area) Area
+        +overlap(other: Area) float
+        +place(inner: Area) Area
+    }
+    class Product {
+        +str id
+        +str name
+        +str category
+        +float price
+        +int stock
+        +int min_stock
+        +bool tagged
+        +datetime updated_at
+        +StockLevel level
+        +with_stock(stock: int, at: datetime) Product
+    }
+    class SaleLine {
+        +str product_id
+        +str name
+        +int quantity
+        +float price
+        +float amount
+    }
+    class Sale {
+        +str id
+        +datetime created_at
+        +str till
+        +str cashier
+        +tuple lines
+        +PaymentMethod payment
+        +float total
+        +int units
+    }
+    class Gate {
+        +str id
+        +str name
+        +str zone_id
+        +str camera_id
+        +str alarm_id
+    }
+    class StockLevel {
+        <<enumeration>>
+        AVAILABLE
+        LOW
+        OUT
+        +str label
+    }
+    class PaymentMethod {
+        <<enumeration>>
+        CARD
+        CASH
+        +str label
+    }
+    class Headcount {
+        +Zone zone
+        +int people
+        +int detections
+        +tuple cameras
+        +datetime analyzed_at
+        +tuple missing
+        +int duplicates
+    }
+    class GateStatus {
+        +Gate gate
+        +Zone zone
+        +Actuator alarm
+        +Alert last_alert
+    }
+    class SalesSummary {
+        +int sales
+        +int units
+        +float revenue
+        +tuple top
+    }
+    class InventorySnapshot {
+        +tuple products
+        +SalesSummary today
+        +tuple recent
+        +with_level(level: StockLevel) tuple
+    }
+    class ProductRepository {
+        <<abstract>>
+        +modify_all(change: Callable) list
+    }
+    class GateRepository {
+        <<abstract>>
+        +list_all() list
+        +get(gate_id: str) Gate
+    }
+    class SaleRepository {
+        <<abstract>>
+        +list_all() list
+        +append(sale: Sale) None
+        +recent(limit: int) list
+    }
+    class InventoryController {
+        +int MAX_RESTOCK
+        +__init__(repositories: Repositories, clock: Clock, activity: ActivityLog) None
+        +snapshot(actor: User) InventorySnapshot
+        +products() tuple
+        +sold_out() tuple
+        +summary(sales: Sequence, day: date) SalesSummary
+        +restock(actor: User, product_id: str, quantity: int) Product
+        +deliver(product_id: str, quantity: int) Product
+        +take(product_id: str) Product
+        +announce_sold_out(products: Sequence, where: str) None
+    }
+    class SaleResult {
+        +Sale sale
+        +tuple sold_out
+    }
+    class CheckoutController {
+        +tuple TILLS
+        +int MAX_UNITS
+        +str SIMULATOR
+        +__init__(repositories: Repositories, clock: Clock, activity: ActivityLog, inventory: InventoryController) None
+        +sell(actor: User, till: str, items: Mapping, payment: PaymentMethod) SaleResult
+        +simulate(till: str, items: Mapping, payment: PaymentMethod) SaleResult
+        +recent(actor: User, limit: int) tuple
+    }
+    class TheftEvent {
+        +Gate gate
+        +Product product
+        +Alert alert
+        +Actuator alarm
+    }
+    class AntiTheftController {
+        +timedelta CAPTURE_AGE
+        +timedelta SALE_WINDOW
+        +gates() tuple
+        +pending(gate_id: str) bool
+        +detect(gate_id: str, product_id: str) TheftEvent
+        +paid_sale(product_id: str) Sale
+        +forgotten_tags() tuple
+        +settle(alert_id: str, verdict: TheftVerdict, actor: User) Alert
+        +simulate(actor: User, gate_id: str, product_id: str, paid: bool) TheftEvent
+    }
+    class StoreStep {
+        +tuple sales
+        +TheftEvent theft
+        +tuple deliveries
+    }
+    class StoreSimulator {
+        +float PEOPLE_PER_SALE_MINUTE
+        +float CARD_SHARE
+        +timedelta THEFT_EVERY
+        +float FORGOTTEN_TAG_SHARE
+        +timedelta RESTOCK_AFTER
+        +step(seconds: float) StoreStep
+    }
+    class HeadcountFusion {
+        +float MATCH
+        +timedelta SAME_MOMENT
+        +count(zone: Zone, cameras: Sequence, now: datetime, max_age_minutes: int) Headcount
+        +distinct(detections: Sequence, views: Sequence) int
+    }
+    class OnnxPersonDetector {
+        +int PERSON_CLASS
+        +float CONFIDENCE
+        +float OVERLAP
+        +tuple INPUT_SIZE
+        +__init__(model: Path, confidence: float) None
+        +str name
+        +prepare() None
+        +detect(image: Image) tuple
+    }
+    class PersonDetector {
+        <<abstract>>
+    }
+    class CheckoutPage
+    class InventoryPage
+    class HeadcountPanel
+    class GatePanel
+    class StockWatcher
+
+    Product ..> StockLevel
+    Sale *-- SaleLine
+    Sale ..> PaymentMethod
+    Headcount ..> Area : de las vistas
+    InventorySnapshot o-- Product
+    InventorySnapshot *-- SalesSummary
+    InventorySnapshot o-- Sale
+    GateStatus o-- Gate
+    ProductRepository ..> Product
+    GateRepository ..> Gate
+    SaleRepository ..> Sale
+    InventoryController ..> ProductRepository
+    InventoryController ..> SaleRepository
+    CheckoutController o-- InventoryController
+    CheckoutController ..> SaleResult
+    AntiTheftController o-- InventoryController
+    AntiTheftController ..> GateRepository
+    AntiTheftController ..> TheftEvent
+    AntiTheftController ..> GateStatus
+    StoreSimulator o-- CheckoutController
+    StoreSimulator o-- AntiTheftController
+    StoreSimulator ..> StoreStep
+    HeadcountFusion ..> Headcount
+    HeadcountFusion ..> Area
+    PersonDetector <|-- OnnxPersonDetector
+    CheckoutPage ..> CheckoutController
+    InventoryPage ..> InventoryController
+    HeadcountPanel ..> Headcount
+    GatePanel ..> GateStatus
+    StockWatcher ..> InventoryController : avisos «Sin stock»
+```
+
+`OnnxPersonDetector` es la alternativa a `YoloPersonDetector` sin PyTorch (apartado f); la función
+`person_detector(model, folder)` elige uno u otro según lo instalado. `ProductRepository`,
+`GateRepository` y `SaleRepository` los implementan `JsonProductRepository` y `JsonGateRepository`,
+que comparten `inventario.json`, y `JsonSaleRepository` (`ventas.json`, 1000 ventas como máximo).
+
+## i) Revisión del 09/12/2026: comentarios del profesor
+
+```mermaid
+classDiagram
+    direction LR
+    class ReadingFilter {
+        +timedelta TOLERANCE
+        +health(config: SystemConfig, sensors: Sequence, now: datetime) tuple
+        +capacity(health: Sequence, sensor_type: SensorType, capacity: int, now: datetime, strict: bool) CapacityStatus
+    }
+    class CapacityStatus {
+        +int sources
+        +int discarded
+        +bool plausible
+        +bool known
+    }
+    class SensorHealth {
+        +Sensor discarded
+    }
+    class Camera {
+        +bool image_analysis
+        +without_analysis() Camera
+    }
+    class Alert {
+        +str product_id
+        +str sale_id
+        +TheftVerdict verdict
+        +bool probable_false_alarm
+    }
+    class TheftVerdict {
+        <<enumeration>>
+        CONFIRMED
+        FALSE_ALARM
+    }
+    class Repository {
+        <<abstract>>
+        +subscribe(listener: Callable) None
+    }
+    class SupervisionController {
+        +watch(listener: Callable) None
+    }
+    class LiveUpdates {
+        +float CHECK_SECONDS
+        +float RULES_SECONDS
+        +int revision
+        +connect(services: Services) None
+        +changed() None
+        +follow(on_change: Callable) Timer
+    }
+    class ViewContext {
+        +LiveUpdates updates
+        +follow_alerts(on_change: Callable) Timer
+    }
+    class ProtectedMedia {
+        +install() None
+        +capture(name: str) Response
+        +camera(name: str) Response
+    }
+    ReadingFilter ..> FacilityAnalyzer : envuelve
+    ReadingFilter ..> CapacityStatus
+    ReadingFilter ..> SensorHealth
+    FacilityController o-- ReadingFilter
+    SupervisionController o-- ReadingFilter
+    RulesController o-- ReadingFilter
+    HistoryRecorder o-- ReadingFilter
+    StoreSimulator o-- ReadingFilter
+    Alert ..> TheftVerdict
+    AntiTheftController ..> TheftVerdict : settle
+    SupervisionController ..> Repository : watch
+    LiveUpdates ..> SupervisionController : connect
+    ViewContext *-- LiveUpdates
+    ProtectedMedia o-- ViewContext : sesión y permiso
+```
+
+Hay una sola instancia de `ReadingFilter`, creada en `Services`: pantallas, reglas, histórico y simulación
+de cajas deciden igual qué lectura es ruido. El repositorio avisa desde el hilo que escribe; `LiveUpdates`
+solo incrementa `revision` y cada pantalla lo comprueba en su propio temporizador, con su sesión.
+`ProtectedMedia` responde 401 sin sesión, 403 sin `Permission.SUPERVISE` y 404 con un nombre no válido.

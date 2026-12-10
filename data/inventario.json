@@ -1,0 +1,163 @@
+{
+  "productos": [
+    {
+      "id": "prd-leche",
+      "nombre": "Leche entera 1 L",
+      "categoria": "Lácteos",
+      "precio": 0.95,
+      "stock": 48,
+      "stock_minimo": 12,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-pan",
+      "nombre": "Barra de pan",
+      "categoria": "Panadería",
+      "precio": 0.6,
+      "stock": 35,
+      "stock_minimo": 10,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-huevos",
+      "nombre": "Huevos camperos (12 uds.)",
+      "categoria": "Frescos",
+      "precio": 2.85,
+      "stock": 22,
+      "stock_minimo": 6,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-aceite",
+      "nombre": "Aceite de oliva virgen extra 1 L",
+      "categoria": "Despensa",
+      "precio": 8.95,
+      "stock": 4,
+      "stock_minimo": 6,
+      "antirrobo": true,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-cafe",
+      "nombre": "Café molido natural 250 g",
+      "categoria": "Despensa",
+      "precio": 3.4,
+      "stock": 30,
+      "stock_minimo": 8,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-arroz",
+      "nombre": "Arroz redondo 1 kg",
+      "categoria": "Despensa",
+      "precio": 1.35,
+      "stock": 40,
+      "stock_minimo": 10,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-tomate",
+      "nombre": "Tomate triturado 400 g",
+      "categoria": "Conservas",
+      "precio": 0.89,
+      "stock": 36,
+      "stock_minimo": 10,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-atun",
+      "nombre": "Atún claro en aceite (pack de 3)",
+      "categoria": "Conservas",
+      "precio": 3.15,
+      "stock": 25,
+      "stock_minimo": 8,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-jamon",
+      "nombre": "Jamón serrano loncheado 100 g",
+      "categoria": "Charcutería",
+      "precio": 2.99,
+      "stock": 18,
+      "stock_minimo": 6,
+      "antirrobo": true,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-queso",
+      "nombre": "Queso curado 250 g",
+      "categoria": "Charcutería",
+      "precio": 4.25,
+      "stock": 15,
+      "stock_minimo": 5,
+      "antirrobo": true,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-vino",
+      "nombre": "Vino tinto crianza 75 cl",
+      "categoria": "Bebidas",
+      "precio": 6.5,
+      "stock": 20,
+      "stock_minimo": 6,
+      "antirrobo": true,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-agua",
+      "nombre": "Agua mineral 1,5 L",
+      "categoria": "Bebidas",
+      "precio": 0.45,
+      "stock": 60,
+      "stock_minimo": 18,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-cerveza",
+      "nombre": "Cerveza (pack de 6 latas)",
+      "categoria": "Bebidas",
+      "precio": 4.2,
+      "stock": 24,
+      "stock_minimo": 8,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-gel",
+      "nombre": "Gel de ducha 750 ml",
+      "categoria": "Droguería",
+      "precio": 2.1,
+      "stock": 20,
+      "stock_minimo": 6,
+      "antirrobo": false,
+      "actualizado_en": "2026-10-14T08:30:00"
+    },
+    {
+      "id": "prd-cuchillas",
+      "nombre": "Cuchillas de afeitar (4 uds.)",
+      "categoria": "Droguería",
+      "precio": 9.95,
+      "stock": 8,
+      "stock_minimo": 4,
+      "antirrobo": true,
+      "actualizado_en": "2026-10-14T08:30:00"
+    }
+  ],
+  "arcos": [
+    {
+      "id": "arco-salida",
+      "nombre": "Arco antirrobo de la salida",
+      "zona": "tienda",
+      "camara": "cam-entrada",
+      "alarma": "alarma-arco"
+    }
+  ]
+}

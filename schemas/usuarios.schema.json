@@ -58,9 +58,10 @@
             "admin",
             "seguridad",
             "gerente",
+            "cajero",
             null
           ],
-          "description": "Perfil de acceso. null = solicitud de cuenta pendiente de que el administrador le asigne uno. Solo el superadministrador gestiona las cuentas de administración (los administradores no se modifican entre sí); «superadmin» no se asigna desde la aplicación."
+          "description": "Perfil de acceso. null = solicitud de cuenta pendiente de que el administrador le asigne uno. Solo el superadministrador gestiona las cuentas de administración (los administradores no se modifican entre sí); «superadmin» no se asigna desde la aplicación. «cajero» cobra en las cajas y consulta el inventario (ampliación del 02/12/2026)."
         },
         "activo": {
           "type": "boolean",

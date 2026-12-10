@@ -64,6 +64,19 @@
       "ultimo_acceso": "2026-10-13T18:42:00",
       "intentos_fallidos": 0,
       "bloqueado": false
+    },
+    {
+      "id": "usr-lucia",
+      "nombre": "Lucía Pérez",
+      "email": "lucia.perez@lumina.es",
+      "password_hash": "pbkdf2_sha256$200000$1fabdbd12781602a3fad11755aa1eec2$4e8b3af24e068976678c58c86bc105e05c40ee23baaafd1725590824ebbb3de4",
+      "rol": "cajero",
+      "activo": true,
+      "conectado": false,
+      "creado_en": "2026-12-02T09:00:00",
+      "ultimo_acceso": "2026-10-14T13:55:00",
+      "intentos_fallidos": 0,
+      "bloqueado": false
     }
   ]
 }

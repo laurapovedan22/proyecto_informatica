@@ -246,6 +246,9 @@ class LiveData(Generic[T]):
                     self._timer.deactivate()  # la página ya no es para este usuario: deja de consultar
                 return None
             latest = self._loader()
+        except LuminaError as error:
+            ui.notify(str(error), type='negative')
+            return None
         except (DataFormatError, OSError) as error:
             if str(error) != self._last_error:
                 Page.report_data_error(error, 'No se pudieron leer los datos')

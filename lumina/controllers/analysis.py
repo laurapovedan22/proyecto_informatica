@@ -52,9 +52,13 @@ class FacilityAnalyzer:
     def camera_sees_people(camera: Camera, now: datetime, max_age_minutes: int | None) -> bool:
         """El último análisis de YOLO vio a alguien y vale: cámara activa y, si hay vigencia, no caducado.
 
-        Es la misma regla de vigencia que la de las lecturas de los sensores.
+        Es la misma regla de vigencia que la de las lecturas de los sensores. Una cámara sin análisis de
+        imagen (el parking) nunca ve a nadie, aunque conserve un análisis anterior.
         """
-        if camera.status is not SensorStatus.ACTIVE or camera.people is None or camera.people <= 0:
+        if (
+            not camera.image_analysis or camera.status is not SensorStatus.ACTIVE
+            or camera.people is None or camera.people <= 0
+        ):
             return False
         return not max_age_minutes or (
             camera.analyzed_at is not None and now - camera.analyzed_at <= timedelta(minutes=max_age_minutes)
@@ -81,12 +85,25 @@ class FacilityAnalyzer:
         return min(item.sensor.updated_at for item in items if item.sensor.updated_at is not None)
 
     @classmethod
-    def capacity(cls, health: Sequence[SensorHealth], sensor_type: SensorType, capacity: int) -> CapacityStatus:
-        """Suma neta, redondeada a enteros y acotada; no modifica las lecturas originales."""
+    def capacity(
+        cls, health: Sequence[SensorHealth], sensor_type: SensorType, capacity: int, *, strict: bool = False,
+    ) -> CapacityStatus:
+        """Suma neta, redondeada a enteros y acotada; no modifica las lecturas originales.
+
+        Revisión del 09/12/2026: sin ninguna lectura válida, ``sources`` es 0, y si la suma es imposible
+        (negativa o, con ``strict``, mayor que la capacidad), ``plausible`` es ``False``. En los dos casos la
+        ocupación no se conoce (:attr:`CapacityStatus.known`) y no se presenta como 0 ni como completa.
+        ``strict`` es para el parking, que no puede tener más coches que plazas; la tienda sí puede tener más
+        personas que el aforo permitido, y entonces se muestra el aforo completo.
+        """
         items = [item for item in health if item.sensor.type is sensor_type and item.state is SensorState.ACTIVE]
         total = round(sum(item.sensor.value for item in items if item.sensor.value is not None))
         limit = max(capacity, 0)
-        return CapacityStatus(min(max(total, 0), limit), limit, cls.reading_time(items))
+        return CapacityStatus(
+            min(max(total, 0), limit), limit, cls.reading_time(items),
+            sources=len(items), discarded=sum(item.discarded is not None for item in items),
+            plausible=total >= 0 and not (strict and total > limit),
+        )
 
     @classmethod
     def climate(cls, config: SystemConfig, health: Sequence[SensorHealth]) -> ClimateStatus:

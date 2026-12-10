@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import json
 import logging
 import multiprocessing
 import multiprocessing.spawn
@@ -34,7 +35,7 @@ from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import TracebackType
-from typing import IO
+from typing import IO, Any, ClassVar
 
 from .settings import APP_NAME, FROZEN, SAMPLE_DATA_DIR, AppSettings, user_data_root
 
@@ -95,7 +96,7 @@ class Launcher:
                 self._lock = None
                 raise AlreadyRunningError(f'{APP_NAME} ya está abierta con la carpeta de datos {settings.data_dir}.')
         settings = self._prepare_sessions(settings, main_process=main_process)
-        DataFolder(settings.data_dir).fill_from(SAMPLE_DATA_DIR)
+        DataFolder(settings.data_dir).prepare_from(SAMPLE_DATA_DIR)
         return settings
 
     def release(self) -> None:
@@ -183,6 +184,20 @@ class DataFolder:
 
     MARKER = '.inicializando'
     """Marca que existe mientras se copian los datos de ejemplo (si sigue ahí, la copia se interrumpió)."""
+    VERSION_FILE = '.version-datos'
+    VERSION = '2026-12-09'
+    """Versión de los datos de ejemplo. Al cambiarla, las carpetas de versiones anteriores se completan."""
+    NEW_RECORDS: tuple[tuple[str, str], ...] = (
+        ('sensores.json', 'camaras'),
+        ('actuadores.json', 'actuadores'),
+        ('usuarios.json', 'usuarios'),
+    )
+    """Listas en las que la versión final añade elementos de ejemplo: cámaras interiores, alarma del arco
+    antirrobo y cuenta de cajero."""
+    FILLED_FIELDS: ClassVar[dict[str, tuple[str, ...]]] = {'camaras': ('url', 'vista', 'analisis_imagen')}
+    """Campos que se completan, si están vacíos, en los elementos de ejemplo que ya había: las cámaras 1 y
+    2 de las carpetas anteriores al 04/11/2026 no tenían vídeo (``url`` nula), y desde el 09/12/2026 la
+    cámara del parking no se analiza con YOLO (``analisis_imagen``: false)."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -225,6 +240,80 @@ class DataFolder:
         if copied:
             log.info('Carpeta de datos nueva: se han copiado %d ficheros de ejemplo en %s', copied, self._path)
         return copied > 0
+
+    def prepare_from(self, samples: Path) -> None:
+        """Lo que hace la aplicación al arrancar: rellena una carpeta nueva y completa una antigua."""
+        self.fill_from(samples)
+        self.upgrade_from(samples)
+
+    def upgrade_from(self, samples: Path) -> int:
+        """Completa una carpeta de una versión anterior con lo que trae la actual. Devuelve cuántos elementos añade.
+
+        Se hace una sola vez por versión (:attr:`VERSION`): copia los ficheros de ejemplo que faltan
+        (``inventario.json``, ``ventas.json``…), añade a las listas de :attr:`NEW_RECORDS` los elementos de
+        ejemplo cuyo ``id`` no está (en las cuentas, tampoco el correo) y rellena los campos vacíos de
+        :attr:`FILLED_FIELDS`. Nunca cambia un valor que ya exista ni borra nada. Si un fichero no se puede
+        leer, se deja como está y se vuelve a intentar en el siguiente arranque.
+        """
+        if not samples.is_dir() or not self._path.is_dir() or self._path.resolve() == samples.resolve():
+            return 0
+        version = self._path / self.VERSION_FILE
+        try:
+            if version.read_text(encoding='utf-8').strip() == self.VERSION:
+                return 0
+        except OSError:
+            pass
+        added, complete = 0, True
+        for sample in sorted(samples.glob('*.json')):
+            target = self._path / sample.name
+            if not sample.name.startswith('.') and not target.exists():
+                partial = target.with_name(f'.{target.name}.copia')
+                shutil.copyfile(sample, partial)
+                os.replace(partial, target)
+                added += 1
+        for name, key in self.NEW_RECORDS:
+            try:
+                added += self._add_missing(samples / name, self._path / name, key)
+            except (OSError, ValueError, TypeError, AttributeError) as error:
+                complete = False
+                log.warning('No se ha podido completar %s con los datos de la versión actual: %s', name, error)
+        if complete:
+            version.write_text(self.VERSION + '\n', encoding='utf-8')
+        if added:
+            log.info('Datos de la versión %s: %d elementos nuevos en %s', self.VERSION, added, self._path)
+        return added
+
+    @classmethod
+    def _add_missing(cls, sample: Path, target: Path, key: str) -> int:
+        """Añade a ``target[key]`` los elementos de ``sample[key]`` que no tiene (por ``id`` y por ``email``) y
+        rellena en los que ya tiene los campos vacíos de :attr:`FILLED_FIELDS`. Devuelve cuántos cambios hace."""
+        if not sample.is_file() or not target.is_file():
+            return 0
+        source: dict[str, Any] = json.loads(sample.read_text(encoding='utf-8'))
+        document: dict[str, Any] = json.loads(target.read_text(encoding='utf-8'))
+        current: list[dict[str, Any]] = document.setdefault(key, [])
+        examples: list[dict[str, Any]] = source.get(key, [])
+        by_id = {item.get('id'): item for item in examples}
+        filled = 0
+        for item in current:
+            example = by_id.get(item.get('id'), {})
+            for field in cls.FILLED_FIELDS.get(key, ()):
+                if item.get(field) in (None, '') and example.get(field) not in (None, ''):
+                    item[field] = example[field]
+                    filled += 1
+        ids = {item.get('id') for item in current}
+        emails = {str(item.get('email', '')).casefold() for item in current if item.get('email')}
+        missing = [
+            item for item in examples
+            if item.get('id') not in ids and str(item.get('email', '')).casefold() not in emails
+        ]
+        if not missing and not filled:
+            return 0
+        current.extend(missing)
+        partial = target.with_name(f'.{target.name}.copia')
+        partial.write_text(json.dumps(document, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        os.replace(partial, target)
+        return len(missing) + filled
 
 
 class DiagnosticsLog:

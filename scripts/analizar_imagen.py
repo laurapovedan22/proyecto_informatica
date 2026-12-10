@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lumina.controllers import FacilityAnalyzer, LuminaError, SystemClock, VisionController, VisionUnavailableError
-from lumina.controllers.yolo import VideoFrameReader, YoloPersonDetector
+from lumina.controllers.yolo import VideoFrameReader, person_detector
 from lumina.launcher import DataFolder
 from lumina.repositories import Repositories
 from lumina.settings import DOWNLOADS_DIR, SAMPLE_DATA_DIR, AppSettings
@@ -44,10 +44,10 @@ def main() -> None:
     origin = parser.add_mutually_exclusive_group(required=True)
     origin.add_argument('--imagen', type=Path, help='fichero de imagen (JPEG, PNG…)')
     origin.add_argument('--ejemplo', action='store_true', help='usar la foto de ejemplo de ultralytics')
-    parser.add_argument('--modelo', default=settings.yolo_model, help='modelo de YOLO (por defecto, yolo26n.pt)')
+    parser.add_argument('--modelo', default=settings.yolo_model, help='yolo26n.pt (por defecto) o un fichero .onnx')
     args = parser.parse_args()
 
-    DataFolder(args.datos).fill_from(SAMPLE_DATA_DIR)  # la misma carpeta de trabajo que usa la aplicación
+    DataFolder(args.datos).prepare_from(SAMPLE_DATA_DIR)  # la misma carpeta de trabajo que usa la aplicación
     repositories = Repositories.from_json_dir(args.datos)
     camera = repositories.cameras.get(args.camara)
     if camera is None:
@@ -63,7 +63,7 @@ def main() -> None:
         parser.error(f'No se puede abrir la imagen {path}: {error}')
 
     vision = VisionController(
-        repositories, SystemClock(), YoloPersonDetector(args.modelo, DOWNLOADS_DIR), VideoFrameReader()
+        repositories, SystemClock(), person_detector(args.modelo, DOWNLOADS_DIR), VideoFrameReader()
     )
     try:
         analyzed = vision.analyze(camera.id, image)

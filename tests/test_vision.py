@@ -33,10 +33,18 @@ from lumina.controllers import (
     PersonBox,
     PersonDetector,
     Services,
+    ValidationError,
     VisionController,
     VisionUnavailableError,
 )
-from lumina.controllers.yolo import VideoFrameReader, YoloPersonDetector
+from lumina.controllers import yolo as yolo_module
+from lumina.controllers.yolo import (
+    ONNX_MODEL,
+    OnnxPersonDetector,
+    VideoFrameReader,
+    YoloPersonDetector,
+    person_detector,
+)
 from lumina.models import (
     ActuatorMode,
     AlertStatus,
@@ -124,6 +132,13 @@ def rgb(image: Image.Image, point: tuple[int, int]) -> tuple[int, int, int]:
     return int(pixel[0]), int(pixel[1]), int(pixel[2])
 
 
+INTERIOR = ['cam-cajas', 'cam-pasillos', 'cam-entrada']
+"""Cámaras interiores de la tienda (ampliación del 02/12/2026), detrás de las del almacén y el parking."""
+CAMERAS = ['cam-almacen', 'cam-parking', *INTERIOR]
+ANALYZED = ['cam-almacen', *INTERIOR]
+"""Cámaras que analiza YOLO: todas menos la del parking (revisión del 09/12/2026)."""
+
+
 def schema_errors(name: str, data_dir: Path) -> list[str]:
     schema = json.loads((ROOT / 'schemas' / name.replace('.json', '.schema.json')).read_text(encoding='utf-8'))
     document = json.loads((data_dir / name).read_text(encoding='utf-8'))
@@ -135,13 +150,13 @@ def schema_errors(name: str, data_dir: Path) -> list[str]:
 
 def test_each_cycle_counts_people_and_keeps_the_marked_image(repositories: Repositories, clock: FixedClock) -> None:
     saved = vision(repositories, clock, FakeDetector({'cam-almacen': 2})).step()
-    assert [item.id for item in saved] == ['cam-almacen', 'cam-parking']
-    almacen, parking = camera(repositories, 'cam-almacen'), camera(repositories, 'cam-parking')
+    assert [item.id for item in saved] == ANALYZED
+    almacen, cajas = camera(repositories, 'cam-almacen'), camera(repositories, 'cam-cajas')
     assert (almacen.people, almacen.analyzed_at) == (2, clock.now())
     assert almacen.capture is not None and almacen.capture.startswith('capturas/cam-almacen-20261014-143000-')
     path = repositories.captures.path(almacen.capture)
     assert path is not None and path.read_bytes()[:2] == b'\xff\xd8'  # JPEG
-    assert (parking.people, parking.capture) == (0, None)  # sin personas no se guarda imagen
+    assert (cajas.people, cajas.capture) == (0, None)  # sin personas no se guarda imagen
 
 
 def test_a_person_in_a_restricted_zone_lights_the_led_and_opens_an_alert_with_the_image(
@@ -167,8 +182,8 @@ def test_people_outside_restricted_zones_are_only_counted(
 ) -> None:
     quiet_almacen(repositories)
     before = repositories.actuators.list_all()
-    vision(repositories, clock, FakeDetector({'cam-parking': 3})).step()
-    assert camera(repositories, 'cam-parking').people == 3
+    vision(repositories, clock, FakeDetector({'cam-cajas': 3})).step()
+    assert camera(repositories, 'cam-cajas').people == 3
     assert services.rules.evaluate().alerts_created == ()
     assert repositories.actuators.list_all() == before
 
@@ -176,13 +191,13 @@ def test_people_outside_restricted_zones_are_only_counted(
 def test_restricting_a_zone_applies_to_people_already_seen(
     services: Services, repositories: Repositories, clock: FixedClock, admin: User,
 ) -> None:
-    vision(repositories, clock, FakeDetector({'cam-parking': 2})).step()
+    vision(repositories, clock, FakeDetector({'cam-cajas': 2})).step()
     assert camera_alerts(repositories) == []
     current = changes(services)
-    restricted = current.restricted_zone_ids | {'parking'}
+    restricted = current.restricted_zone_ids | {'tienda'}
     services.configuration.update(replace(current, restricted_zone_ids=restricted), admin)
     [alert] = camera_alerts(repositories)
-    assert (alert.zone_id, alert.sensor_id) == ('parking', 'cam-parking')
+    assert (alert.zone_id, alert.sensor_id) == ('tienda', 'cam-cajas')
 
 
 def test_a_camera_alert_is_not_repeated_while_open(
@@ -224,13 +239,15 @@ def test_without_an_image_nobody_is_assumed(services: Services, repositories: Re
     quiet_almacen(repositories)
     repositories.cameras.modify('cam-almacen', lambda item: item.with_analysis(2, clock.now(), None))
     vision(repositories, clock, FakeDetector({'cam-almacen': 2}), FakeFrames(frozenset({'cam-almacen'}))).step()
-    assert camera(repositories, 'cam-almacen').analysis == (None, clock.now(), None)
+    assert camera(repositories, 'cam-almacen').analysis == (None, clock.now(), None, ())
     assert services.rules.evaluate().alerts_created == ()
 
 
 def test_inactive_cameras_or_without_signal_are_not_analyzed(repositories: Repositories, clock: FixedClock) -> None:
     repositories.cameras.modify('cam-almacen', lambda item: replace(item, status=SensorStatus.ERROR))
     repositories.cameras.modify('cam-parking', lambda item: replace(item, stream_url=None))
+    for camera_id in INTERIOR:
+        repositories.cameras.modify(camera_id, lambda item: replace(item, stream_url=None))
     frames = FakeFrames()
     assert vision(repositories, clock, FakeDetector({'cam-almacen': 1}), frames).step() == []
     assert frames.calls == []
@@ -251,7 +268,7 @@ def test_the_status_says_which_model_is_working_or_why_not(repositories: Reposit
     assert detector.prepared == 1  # no se reintenta en cada ciclo
     detector.unavailable = None
     clock.advance(VisionController.RETRY_AFTER)
-    assert len(controller.step()) == 2
+    assert len(controller.step()) == len(ANALYZED)
     assert (controller.status.state, controller.status.detail) == (VisionState.READY, 'YOLO-prueba')
 
 
@@ -262,7 +279,7 @@ def test_an_analysis_written_by_another_source_keeps_priority_for_two_minutes(
     controller.step()
     repositories.cameras.modify('cam-almacen', lambda item: item.with_analysis(5, clock.now(), None))  # otro programa
     clock.advance(timedelta(seconds=5))
-    assert [item.id for item in controller.step()] == ['cam-parking']
+    assert [item.id for item in controller.step()] == INTERIOR
     assert camera(repositories, 'cam-almacen').people == 5
     clock.advance(VisionController.EXTERNAL_HOLD)
     controller.step()
@@ -270,11 +287,35 @@ def test_an_analysis_written_by_another_source_keeps_priority_for_two_minutes(
 
 
 def test_an_image_can_be_analyzed_for_a_camera(repositories: Repositories, clock: FixedClock) -> None:
-    controller = vision(repositories, clock, FakeDetector({'cam-parking': 4}))
-    analyzed = controller.analyze('cam-parking', frame('cam-parking'))
+    controller = vision(repositories, clock, FakeDetector({'cam-cajas': 4, 'cam-parking': 4}))
+    analyzed = controller.analyze('cam-cajas', frame('cam-cajas'))
     assert (analyzed.people, analyzed.analyzed_at) == (4, clock.now()) and analyzed.capture
     with pytest.raises(NotFoundError):
         controller.analyze('cam-inexistente', frame('cam-inexistente'))
+    with pytest.raises(ValidationError, match='no se analiza con YOLO'):  # el parking (revisión del 09/12/2026)
+        controller.analyze('cam-parking', frame('cam-parking'))
+    assert camera(repositories, 'cam-parking').people is None
+
+
+def test_yolo_never_analyzes_the_parking_camera(
+    services: Services, repositories: Repositories, clock: FixedClock, admin: User,
+) -> None:
+    """Revisión del 09/12/2026: el parking solo muestra su vídeo; YOLO ni lo lee ni lo tiene en cuenta."""
+    assert camera(repositories, 'cam-parking').image_analysis is False
+    assert all(camera(repositories, camera_id).image_analysis for camera_id in ANALYZED)
+    # Un análisis que se guardó con una versión anterior se borra en el primer ciclo.
+    repositories.cameras.modify('cam-parking', lambda item: item.with_analysis(2, clock.now(), None))
+    frames = FakeFrames()
+    vision(repositories, clock, FakeDetector({'cam-parking': 3}), frames).step()
+    assert 'cam-parking' not in frames.calls and frames.calls == ANALYZED
+    assert camera(repositories, 'cam-parking').analysis == (None, None, None, ())
+    # Aunque el parking pase a ser zona restringida, su cámara no abre alertas de YOLO.
+    repositories.cameras.modify('cam-parking', lambda item: item.with_analysis(2, clock.now(), None))
+    current = changes(services)
+    restricted = current.restricted_zone_ids | {'parking'}
+    services.configuration.update(replace(current, restricted_zone_ids=restricted), admin)
+    assert [alert for alert in camera_alerts(repositories) if alert.sensor_id == 'cam-parking'] == []
+    assert schema_errors('sensores.json', ROOT / 'data') == []
 
 
 # --- Capturas ---------------------------------------------------------------------------------------
@@ -407,6 +448,53 @@ def test_without_ultralytics_the_analysis_is_unavailable(monkeypatch: pytest.Mon
 def test_the_detector_shows_the_model_name(model: str, name: str) -> None:
     assert YoloPersonDetector(model).name == name
 
+
+
+# --- YOLO sin PyTorch: el modelo en ONNX con OpenCV (el del ejecutable) ---------------------------
+
+
+@pytest.mark.parametrize(('ultralytics', 'opencv', 'model', 'expected'), [
+    (True, True, 'yolo26n.pt', 'YOLO26n'),  # desde el código, con requirements.txt
+    (False, True, 'yolo26n.pt', 'YOLO26n (OpenCV)'),  # el ejecutable
+    (False, False, 'yolo26n.pt', 'YOLO26n'),  # sin nada: explica que falta ultralytics
+    (False, True, 'yolo26s.pt', 'YOLO26s'),  # otro modelo: no hay versión ONNX
+    (True, True, '/modelos/personas.onnx', 'personas (OpenCV)'),
+])
+def test_the_detector_is_chosen_by_what_is_installed(
+    monkeypatch: pytest.MonkeyPatch, ultralytics: bool, opencv: bool, model: str, expected: str,
+) -> None:
+    installed = {'ultralytics': ultralytics, 'cv2': opencv}
+    monkeypatch.setattr(yolo_module, '_installed', lambda package: installed[package])
+    detector = person_detector(model)
+    assert detector.name == expected
+    assert isinstance(detector, OnnxPersonDetector) == expected.endswith('(OpenCV)')
+
+
+def test_the_onnx_model_travels_with_the_application() -> None:
+    assert ONNX_MODEL == ROOT / 'assets' / 'modelos' / 'yolo26n.onnx'
+    assert ONNX_MODEL.stat().st_size > 5_000_000
+    assert OnnxPersonDetector().name == 'YOLO26n (OpenCV)'
+
+
+def test_without_opencv_the_onnx_model_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, 'cv2', None)
+    with pytest.raises(VisionUnavailableError, match='falta OpenCV'):
+        OnnxPersonDetector().prepare()
+
+
+def test_a_missing_or_damaged_onnx_model_is_explained(tmp_path: Path) -> None:
+    pytest.importorskip('cv2')
+    with pytest.raises(VisionUnavailableError, match=r'no se encuentra el modelo nada\.onnx'):
+        OnnxPersonDetector(tmp_path / 'nada.onnx').prepare()
+    damaged = tmp_path / 'roto.onnx'
+    damaged.write_bytes(b'no es un modelo')
+    with pytest.raises(VisionUnavailableError, match=r'no se ha podido cargar el modelo roto\.onnx'):
+        OnnxPersonDetector(damaged).prepare()
+
+
+def test_the_onnx_model_finds_nobody_in_an_empty_image() -> None:
+    pytest.importorskip('cv2')
+    assert OnnxPersonDetector().detect(Image.new('RGB', (854, 480), (200, 200, 200))) == ()
 
 def test_the_frame_reader_reads_local_images(tmp_path: Path) -> None:
     path = tmp_path / 'camara.png'
@@ -567,6 +655,52 @@ def test_the_analysis_script_explains_wrong_arguments(data_dir: Path, tmp_path: 
                              capture_output=True, text=True, check=False)
     assert missing.returncode != 0 and 'No se puede abrir la imagen' in missing.stderr
 
+
+
+def video_frame(name: str, second: int) -> Image.Image:
+    moment = datetime.fromtimestamp(1_800_000_000 - 1_800_000_000 % 111 + second)
+    return VideoFrameReader._video_frame(ROOT / 'assets' / 'camaras' / name, moment)
+
+
+@pytest.mark.parametrize('name', ['tienda.webm', 'tienda-cajas.webm', 'tienda-pasillos.webm', 'tienda-entrada.webm'])
+def test_opencv_finds_the_same_people_as_ultralytics(yolo: YoloPersonDetector, name: str) -> None:
+    """El ejecutable ve lo mismo que la aplicación desde el código: mismas personas, mismos recuadros."""
+    onnx = OnnxPersonDetector()
+    for second in (8, 56, 100):
+        image = video_frame(name, second)
+        expected, found = yolo.detect(image), onnx.detect(image)
+        assert len(found) == len(expected) > 0, (name, second)
+        for box in found:
+            assert min(max(abs(box.left - other.left), abs(box.top - other.top), abs(box.right - other.right),
+                           abs(box.bottom - other.bottom)) for other in expected) < 0.01
+        assert all(0 <= box.left < box.right <= 1 and 0 <= box.top < box.bottom <= 1 for box in found)
+
+
+def test_without_pytorch_the_store_headcount_still_works(data_dir: Path) -> None:
+    """Como en el ejecutable: sin ultralytics ni PyTorch, el recuento de la tienda usa el modelo ONNX."""
+    pytest.importorskip('cv2')
+    code = (
+        'import sys\n'
+        'sys.modules["ultralytics"] = sys.modules["torch"] = None\n'
+        'from pathlib import Path\n'
+        'from datetime import datetime\n'
+        'from lumina.controllers import FixedClock, Services, VisionController\n'
+        'from lumina.controllers.yolo import VideoFrameReader, person_detector\n'
+        'from lumina.repositories import Repositories\n'
+        'repositories = Repositories.from_json_dir(Path(sys.argv[1]))\n'
+        'clock = FixedClock(datetime.fromtimestamp(1_800_000_000 - 1_800_000_000 % 111 + 56))\n'
+        'detector = person_detector()\n'
+        'frames = VideoFrameReader(Path(sys.argv[1]) / "videos", local_urls={"/assets": Path("assets")})\n'
+        'VisionController(repositories, clock, detector, frames).step()\n'
+        'services = Services.create(repositories, clock=clock, detector=detector, frames=frames)\n'
+        'count = services.facility.status().headcount\n'
+        'print(detector.name, count.people, count.detections, len(count.cameras))\n'
+    )
+    output = subprocess.run([sys.executable, '-c', code, str(data_dir)], cwd=ROOT, capture_output=True, text=True,
+                            check=True)
+    name, people, detections, cameras = output.stdout.split('\n')[0].rsplit(' ', 3)
+    assert name == 'YOLO26n (OpenCV)' and cameras == '3'
+    assert 0 < int(people) < int(detections)  # alguien sale en dos cámaras y se cuenta una vez
 
 # --- Configuración ----------------------------------------------------------------------------------------
 
